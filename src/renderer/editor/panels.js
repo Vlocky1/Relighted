@@ -137,4 +137,31 @@ export class Panels {
     } }]);
     if (focus) body.querySelector(`#${focus}`)?.scrollIntoView();
   }
+
+  /** The licence window: no Close. Buy Relighted or the pack (one key for both apps), or type a key. */
+  gate(lic, onClosed) {
+    const back = h('div.overlay.licence-gate');
+    const close = () => { back.remove(); onClosed?.(); };
+    const p = lic.product ?? {};
+    const why = { betaOver: 'The free beta is over. Thank you for testing Relighted!', trial: 'The trial is over.', offline: 'Relighted could not check your licence for a while: connect to the internet once.', revoked: 'This licence key was refunded or disabled.', clock: 'The computer clock went back in time: set it right.', betaKey: 'The beta needs a free beta key.' }[lic.reason] ?? 'Relighted needs a licence.';
+    const key = h('input', { type: 'text', placeholder: 'Licence key (Relighted, or the Reboxed + Relighted pack)', style: { flex: 1 } });
+    const status = h('span.hint');
+    const offer = (title, price, text, url, primary) => h('div.offer', {},
+      h('b', {}, title), h('span.price', {}, price), h('span.hint', {}, text),
+      h(`button${primary ? '.primary' : ''}`, { disabled: !url, onclick: () => url && window.rl.openExternal(url) }, url ? 'Buy' : 'Soon'));
+    const box = h('div.dialog', {}, h('h2', {}, 'Relighted licence'), h('div.dialog-body', {},
+      h('p', {}, why),
+      h('div.offers', {},
+        offer('Relighted', p.price ?? '5 €', 'For life, on 3 computers', p.buyUrl, false),
+        offer('Reboxed + Relighted', p.packPrice ?? '9 €', 'One key opens both apps', p.packUrl, true)),
+      h('h4', {}, 'I have a key'),
+      h('div.row', {}, key, h('button.primary', { onclick: async () => {
+        status.textContent = 'Checking…';
+        try { await window.rl.license.activate(key.value); toast('Licence activated — thank you!'); close(); this.app.refreshLicence(); } catch (err) { status.textContent = err.message; }
+      } }, 'Activate')), status),
+      h('div.dialog-buttons', {}, h('button', { onclick: () => window.rl.openExternal('https://reboxed.github.io/remboursement.html') }, 'Refunds'), h('button', { onclick: () => this.settings() }, 'Settings')));
+    back.append(box);
+    document.body.append(back);
+    return { close: () => back.remove() };
+  }
 }

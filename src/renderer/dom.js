@@ -28,9 +28,10 @@ export function toast(text, { bad = false, ms = 3200 } = {}) {
 }
 
 export function modal(title, body, actions = []) {
-  const back = h('div.modal-back');
+  const back = h('div.overlay');
   const close = () => back.remove();
-  const box = h('div.modal', {}, h('h2', {}, title), body, h('div.actions', {}, ...actions.map((a) => h(`button${a.primary ? '.primary' : ''}`, { onclick: async () => { if ((await a.run?.(close)) !== false) close(); } }, a.label)), h('button', { onclick: close }, 'Close')));
+  const box = h('div.dialog', {}, h('h2', {}, title), h('div.dialog-body', {}, body),
+    h('div.dialog-buttons', {}, ...actions.map((a) => h(`button${a.primary ? '.primary' : ''}`, { onclick: async () => { if ((await a.run?.(close)) !== false) close(); } }, a.label)), h('button', { onclick: close }, 'Close')));
   back.append(box);
   back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
   document.body.append(back);

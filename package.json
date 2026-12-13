@@ -12,7 +12,8 @@
     "smoke": "electron . --smoke",
     "test": "node --test",
     "dist": "electron-builder --win --x64",
-    "dist:dir": "electron-builder --win --x64 --dir"
+    "dist:dir": "electron-builder --win --x64 --dir",
+    "icon": "electron scripts/make-icon.mjs"
   },
   "devDependencies": {
     "electron": "^44.8.0",
@@ -21,10 +22,29 @@
   "build": {
     "appId": "com.relighted.app",
     "productName": "Relighted",
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["src/**", "package.json"],
-    "asarUnpack": ["src/mcp/**"],
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "executableName": "Relighted" },
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "src/mcp/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "executableName": "Relighted",
+      "icon": "build/icon.ico"
+    },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
@@ -33,7 +53,11 @@
       "createStartMenuShortcut": true,
       "artifactName": "Relighted-Setup-${version}.exe",
       "deleteAppDataOnUninstall": false,
-      "runAfterFinish": true
-    }
+      "runAfterFinish": true,
+      "shortcutName": "Relighted",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico"
+    },
+    "copyright": "Copyright (c) 2026 Matéo Leclerc EI"
   }
 }

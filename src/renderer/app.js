@@ -42,21 +42,22 @@ export class App {
     this.linkPill = h('span.pill', { title: 'Reboxed sends its decks, stems and controller here' }, h('i'), 'Reboxed');
     this.beatPill = h('span.pill.beat', { title: 'Beat' }, h('i'), '—');
     this.licPill = h('span.pill.licence-pill', { hidden: true, onclick: () => this.panels.settings() });
-    this.outBtn = h('button', { onclick: () => (this.outWin && !this.outWin.closed ? this.closeOutput() : this.openOutput(this.cfg.display, true)) }, '▶ Output');
+    this.outBtn = h('button.out-btn', { onclick: () => (this.outWin && !this.outWin.closed ? this.closeOutput() : this.openOutput(this.cfg.display, true)) }, '▶ Output');
     const top = h('div.top', {},
-      h('span.logo', {}, h('b', {}, 'relighted')),
+      h('div.wordmark', {}, h('img', { src: 'assets/logo.svg', alt: '' }), h('span', {}, 're', h('b', {}, 'light'), 'ed')),
       this.nameInput,
       h('button', { onclick: () => this.panels.patches() }, 'Patches'),
-      h('button', { title: 'Undo (Ctrl+Z)', onclick: () => this.undo() }, '↶'),
-      h('button', { title: 'Redo (Ctrl+Y)', onclick: () => this.redo() }, '↷'),
-      h('button.primary', { onclick: () => this.panels.ai() }, '✦ Create with AI'),
+      h('button.icon', { title: 'Undo (Ctrl+Z)', onclick: () => this.undo() }, '↶'),
+      h('button.icon', { title: 'Redo (Ctrl+Y)', onclick: () => this.redo() }, '↷'),
+      h('span.sep'),
+      h('button.ai', { onclick: () => this.panels.ai() }, '✦ Create with AI'),
       h('span.grow'),
-      this.licPill, this.beatPill, this.linkPill, this.outBtn,
+      this.licPill, this.beatPill, this.linkPill, h('span.sep'), this.outBtn,
       h('button', { onclick: () => this.panels.settings() }, 'Settings'));
     const groups = {};
     for (const [id, d] of Object.entries(OPS)) (groups[d.group] ??= []).push([id, d]);
     const palette = h('div.palette', {}, ...Object.entries(groups).map(([g, list]) => [h('h4', {}, g), ...list.map(([id, d]) => {
-      const b = h('button.op', { draggable: true, title: `${d.inputs} input(s)`, onclick: () => this.edit(() => { const at = this.graph.centre(); this.select(this.api.add_node({ op: id, x: at.x, y: at.y }).id); }, 'Add') }, d.label, d.inputs ? h('small', {}, '◂'.repeat(d.inputs)) : null);
+      const b = h('button.op', { draggable: true, dataset: { group: d.group }, title: `${d.inputs} input(s)`, onclick: () => this.edit(() => { const at = this.graph.centre(); this.select(this.api.add_node({ op: id, x: at.x, y: at.y }).id); }, 'Add') }, d.label, d.inputs ? h('small', {}, '◂'.repeat(d.inputs)) : null);
       b.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/relighted-op', id));
       return b;
     })]));
@@ -202,10 +203,10 @@ export class App {
       attach();
     }
     window.rl.placeOutput({ display: display ?? null, full });
-    this.outBtn.classList.add('on'); this.outBtn.textContent = '■ Output';
+    this.outBtn.classList.add('live'); this.outBtn.textContent = '■ Output';
   }
 
-  closeOutput() { this.outWin?.close(); this.outWin = null; this.outBtn.classList.remove('on'); this.outBtn.textContent = '▶ Output'; }
+  closeOutput() { this.outWin?.close(); this.outWin = null; this.outBtn.classList.remove('live'); this.outBtn.textContent = '▶ Output'; }
 
   setCfg(c) {
     const resChanged = c.res && c.res !== this.cfg.res;
@@ -217,12 +218,16 @@ export class App {
     if (this.outWin && !this.outWin.closed) window.rl.placeOutput({ display: this.cfg.display, full: true });
   }
 
-  async refreshLicence() {
-    const s = await window.rl.license.status();
+  async refreshLicence() { this.applyLicence(await window.rl.license.status()); }
+
+  /** Like Reboxed: without a valid licence the output goes black and a window asks for a key. */
+  applyLicence(s) {
     const show = s.mode !== 'licensed' && s.mode !== 'dev';
     this.licPill.hidden = !show;
     this.licPill.textContent = s.mode === 'beta' ? `Free beta · ${s.daysLeft} d` : s.mode === 'trial' ? `Trial · ${s.daysLeft} d` : 'Licence needed';
     this.expired = s.mode === 'expired';
+    if (this.expired && !this.gate) this.gate = this.panels.gate(s, () => { this.gate = null; });
+    else if (!this.expired && this.gate) { this.gate.close(); this.gate = null; }
   }
 
   // ------------------------------------------------------------------ live
@@ -252,7 +257,7 @@ export class App {
       try {
         this.engine.render(this.patch, this.signals, now, Object.keys(this.patch.nodes));
         if (frames % 2 === 0) this.graph.previews(this.engine);
-        this.engine.present(this.patch.output);
+        this.engine.present(this.expired ? null : this.patch.output);
       } catch (err) { console.error(err); }
       if (frames % 3 === 0) {
         this.inspector.tick();
@@ -338,6 +343,13 @@ async function smoke(app) {
     app.api.remove_node({ id: 'smokesh' });
     step('custom shaders: errors refused, good code added', refused && good.id === 'smokesh');
     step('frames drawn', app.frames > 20, `${app.frames}`);
+    // no licence after the beta: the output goes black and a window asks for a key (Relighted or pack)
+    app.applyLicence({ mode: 'expired', reason: 'betaOver', product: { price: '5 €', packPrice: '9 €', buyUrl: 'https://example.com/a', packUrl: 'https://example.com/p' } });
+    const gate = document.querySelector('.licence-gate');
+    const offers = [...(gate?.querySelectorAll('.offer') ?? [])].map((x) => x.textContent);
+    const off = app.expired;
+    app.applyLicence({ mode: 'beta', daysLeft: 9, product: {} });
+    step('no licence: output off and a window with the 5 € and 9 € pack offers', !!gate && app.gate === null && !document.querySelector('.licence-gate') && offers.length === 2 && offers.some((o) => o.includes('9 €')) && off, offers.join(' | '));
   } catch (err) { step('smoke crashed', false, err.stack ?? err); }
   window.rl.smokeDone({ steps });
 }

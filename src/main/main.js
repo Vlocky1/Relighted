@@ -56,7 +56,7 @@ const securityLog = (m) => console.warn('[security]', m);
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1560, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0b10', title: 'Relighted',
+    width: 1560, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0e0e0f', title: 'Relighted', icon: join(srcRoot, 'renderer', 'assets', 'icon.png'),
     show: true, // the smoke too: a hidden window gets no animation frames
     webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
   });

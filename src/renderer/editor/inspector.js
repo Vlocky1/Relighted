@@ -110,7 +110,7 @@ export class Inspector {
       if (e) return;
       n.code = ta.value; this.app.changed('Shader code', { keepPanel: true });
     };
-    return [h('div.pl', { style: { marginTop: '12px', display: 'flex', gap: '6px' } }, h('span', { style: { flex: 1, color: 'var(--dim)' } }, 'Code (GLSL) · Ctrl+Enter'), h('button.primary', { onclick: run }, 'Run'), h('button', { onclick: () => this.app.panels.aiShader(n.id) }, '✦ Ask AI')), ta, err];
+    return [h('div.pl', { style: { marginTop: '12px', display: 'flex', gap: '6px' } }, h('span', { style: { flex: 1, color: 'var(--dim)' } }, 'Code (GLSL) · Ctrl+Enter'), h('button.primary', { onclick: run }, 'Run'), h('button.ai', { onclick: () => this.app.panels.aiShader(n.id) }, '✦ Ask AI')), ta, err];
   }
 
   /** Live values of linked knobs (called every frame). */
