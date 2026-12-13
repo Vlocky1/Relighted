@@ -143,7 +143,7 @@ export class Panels {
     const back = h('div.overlay.licence-gate');
     const close = () => { back.remove(); onClosed?.(); };
     const p = lic.product ?? {};
-    const why = { betaOver: 'The free beta is over. Thank you for testing Relighted!', trial: 'The trial is over.', offline: 'Relighted could not check your licence for a while: connect to the internet once.', revoked: 'This licence key was refunded or disabled.', clock: 'The computer clock went back in time: set it right.', betaKey: 'The beta needs a free beta key.' }[lic.reason] ?? 'Relighted needs a licence.';
+    const why = { betaKey: 'Relighted is free during the open beta: get your free beta key (it takes an email), then paste it below.', betaOver: 'The free beta is over. Thank you for testing Relighted!', trial: 'The trial is over.', offline: 'Relighted could not check your licence for a while: connect to the internet once.', revoked: 'This licence key was refunded or disabled.', clock: 'The computer clock went back in time: set it right.', }[lic.reason] ?? 'Relighted needs a licence.';
     const key = h('input', { type: 'text', placeholder: 'Licence key (Relighted, or the Reboxed + Relighted pack)', style: { flex: 1 } });
     const status = h('span.hint');
     const offer = (title, price, text, url, primary) => h('div.offer', {},
@@ -151,9 +151,10 @@ export class Panels {
       h(`button${primary ? '.primary' : ''}`, { disabled: !url, onclick: () => url && window.rl.openExternal(url) }, url ? 'Buy' : 'Soon'));
     const box = h('div.dialog', {}, h('h2', {}, 'Relighted licence'), h('div.dialog-body', {},
       h('p', {}, why),
+      lic.reason === 'betaKey' ? h('div.offers.one', {}, offer('Free beta key', '0 €', `Until ${p.betaEndsAt ?? 'the end of the beta'}: get it, then paste it below`, p.betaUrl, true)) : null,
       h('div.offers', {},
         offer('Relighted', p.price ?? '5 €', 'For life, on 3 computers', p.buyUrl, false),
-        offer('Reboxed + Relighted', p.packPrice ?? '9 €', 'One key opens both apps', p.packUrl, true)),
+        offer('Reboxed + Relighted', p.packPrice ?? '9 €', 'One key opens both apps', p.packUrl, lic.reason !== 'betaKey')),
       h('h4', {}, 'I have a key'),
       h('div.row', {}, key, h('button.primary', { onclick: async () => {
         status.textContent = 'Checking…';

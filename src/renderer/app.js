@@ -218,6 +218,18 @@ export class App {
     if (this.outWin && !this.outWin.closed) window.rl.placeOutput({ display: this.cfg.display, full: true });
   }
 
+  /** A newer Relighted on GitHub: a button in the top bar downloads and installs it (Relighted restarts). */
+  async checkUpdate() {
+    const u = await window.rl.update.check().catch(() => null);
+    if (!u?.newer) return;
+    const btn = h('button.primary', { title: 'Download and install; Relighted restarts', onclick: async () => {
+      btn.disabled = true; btn.textContent = 'Downloading…';
+      try { const file = await window.rl.update.download(u.asset); btn.textContent = 'Installing…'; await window.rl.update.install(file); }
+      catch (err) { btn.disabled = false; btn.textContent = `Update ${u.latest}`; toast(err.message, { bad: true }); }
+    } }, `Update ${u.latest}`);
+    this.licPill.before(btn);
+  }
+
   async refreshLicence() { this.applyLicence(await window.rl.license.status()); }
 
   /** Like Reboxed: without a valid licence the output goes black and a window asks for a key. */
@@ -248,6 +260,7 @@ export class App {
     window.rl.onOutputClosed(() => this.closeOutput());
     if (this.cfg.audioIn) this.audioIn.start(this.cfg.audioIn).catch(() => {});
     this.refreshLicence();
+    this.checkUpdate();
     let last = performance.now() / 1000;
     let frames = 0;
     const loop = () => {

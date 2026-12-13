@@ -1,6 +1,8 @@
 // Relighted main process: windows (editor + output), Reboxed link, AI (Gemini), the local door for
 // AI agents (MCP), patches and images on disk, licence.
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, screen, session, shell } from 'electron';
+import { Updater } from './updater.js';
+import { PRODUCT } from '../shared/product.js';
 import { join, normalize, sep, extname, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFile, writeFile, mkdir, readdir, copyFile, unlink } from 'node:fs/promises';
@@ -79,6 +81,14 @@ function createWindow() {
 
 function registerIpc() {
   guardIpc(ipcMain, { log: securityLog });
+  const updater = new Updater({
+    version: app.getVersion(), fetch: (url, opts) => net.fetch(url, opts), tempDir: app.getPath('temp'),
+    send: (ch, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...args); },
+    quit: () => app.quit(),
+  });
+  ipcMain.handle('update:check', () => (smoke || !app.isPackaged ? { newer: false } : updater.check()));
+  ipcMain.handle('update:download', (_e, asset) => updater.download(asset));
+  ipcMain.handle('update:install', (_e, file) => { if (smoke) return false; updater.install(file); return true; });
   ipcMain.handle('app:info', () => ({ version: app.getVersion(), smoke, packaged: app.isPackaged }));
   ipcMain.handle('displays', () => screen.getAllDisplays().map((d, i) => ({ id: d.id, label: `${i + 1}: ${d.size.width}×${d.size.height}${d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''}` })));
   ipcMain.handle('output:place', (_e, { display, full }) => {
@@ -215,7 +225,7 @@ function mcpSmoke() {
 function fakeReboxed() {
   return new Promise((resolve) => {
     const s = http.createServer((req, res) => {
-      if (req.url === '/hello') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ app: 'Reboxed', version: 'smoke' })); return; }
+      if (req.url === '/hello') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ app: 'Reboxed', version: '1.51.0' })); return; }
       if (req.url !== '/live') { res.writeHead(404); res.end(); return; }
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
       let phase = 0; let n = 0;
@@ -240,7 +250,9 @@ app.whenReady().then(async () => {
   protocol.handle('asset', serveAsset);
   hardenSession(session.defaultSession);
   registerIpc();
-  const license = new LicenseManager({ file: join(appDir, 'license.json'), fetch: (url, opts) => net.fetch(url, opts), instanceName: `${hostname()} (Relighted)`, dev: !app.isPackaged && !smoke });
+  const license = new LicenseManager({ file: join(appDir, 'license.json'), fetch: (url, opts) => net.fetch(url, opts), instanceName: `${hostname()} (Relighted)`, dev: !app.isPackaged && !smoke,
+    // the smoke runs as an open beta; its own step checks the licence window
+    ...(smoke ? { product: { ...PRODUCT, betaKeyRequired: false } } : {}) });
   await license.load();
   if (!smoke) license.loadRemoteConfig();
   ipcMain.handle('license:status', () => license.status());

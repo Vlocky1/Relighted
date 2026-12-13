@@ -170,3 +170,4 @@ button.out-btn.live { background: var(--green); border-color: #0f5a0d; color: #0
 .offer b { font-size: 13px; }
 .offer .price { font-size: 22px; font-weight: 700; color: #fff; }
 .offer button { margin-top: 6px; align-self: flex-start; }
+.offers.one { grid-template-columns: 1fr; }

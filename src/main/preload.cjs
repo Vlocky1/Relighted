@@ -31,6 +31,11 @@ contextBridge.exposeInMainWorld('rl', {
   mcp: { info: () => ipcRenderer.invoke('mcp:info') },
   onRpc: on('rpc:call'),
   rpcReply: (r) => ipcRenderer.send('rpc:reply', r),
+  update: {
+    check: () => ipcRenderer.invoke('update:check'),
+    download: (asset) => ipcRenderer.invoke('update:download', asset),
+    install: (file) => ipcRenderer.invoke('update:install', file),
+  },
   link: { state: () => ipcRenderer.invoke('link:state'), onFrame: on('link:frame'), onState: on('link:state') },
   license: {
     status: () => ipcRenderer.invoke('license:status'),
