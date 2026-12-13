@@ -1,0 +1,39 @@
+{
+  "name": "relighted",
+  "productName": "Relighted",
+  "version": "0.1.0",
+  "description": "Visuals that move with your DJ set: a node-based VJ app linked to Reboxed.",
+  "type": "module",
+  "main": "src/main/main.js",
+  "private": true,
+  "author": "Matéo Leclerc",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke",
+    "test": "node --test",
+    "dist": "electron-builder --win --x64",
+    "dist:dir": "electron-builder --win --x64 --dir"
+  },
+  "devDependencies": {
+    "electron": "^44.8.0",
+    "electron-builder": "^26.15.3"
+  },
+  "build": {
+    "appId": "com.relighted.app",
+    "productName": "Relighted",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["src/**", "package.json"],
+    "asarUnpack": ["src/mcp/**"],
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "executableName": "Relighted" },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "Relighted-Setup-${version}.exe",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    }
+  }
+}

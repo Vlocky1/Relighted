@@ -1,0 +1,264 @@
+// Relighted main process: windows (editor + output), Reboxed link, AI (Gemini), the local door for
+// AI agents (MCP), patches and images on disk, licence.
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, screen, session, shell } from 'electron';
+import { join, normalize, sep, extname, dirname, basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readFile, writeFile, mkdir, readdir, copyFile, unlink } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import http from 'node:http';
+import { hostname } from 'node:os';
+import { guardIpc, hardenContents, hardenSession, isTrustedUrl } from './security.js';
+import { ReboxedLink } from './link.js';
+import { RpcServer } from './rpc.js';
+import { AiClient } from './ai.js';
+import { LicenseManager } from './license.js';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const srcRoot = normalize(join(here, '..'));
+const smoke = process.argv.includes('--smoke');
+const appDir = join(app.getPath('appData'), smoke ? 'Relighted-smoke' : 'Relighted');
+app.setPath('userData', appDir);
+if (process.platform === 'win32') app.setAppUserModelId('com.relighted.app');
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: 'asset', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+]);
+
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
+const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+const dirs = { patches: join(appDir, 'patches'), assets: join(appDir, 'assets') };
+
+async function serveApp(request) {
+  const url = new URL(request.url);
+  const file = normalize(join(srcRoot, decodeURIComponent(url.pathname)));
+  if (!file.startsWith(srcRoot + sep)) return new Response('Forbidden', { status: 403 });
+  try { return new Response(await readFile(file), { headers: { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' } }); } catch { return new Response('Not found', { status: 404 }); }
+}
+
+/** asset://local/<file name> -> an image of the asset library. */
+async function serveAsset(request) {
+  const name = basename(decodeURIComponent(new URL(request.url).pathname));
+  const file = join(dirs.assets, name);
+  if (!IMAGE_EXT.has(extname(name).toLowerCase())) return new Response('Forbidden', { status: 403 });
+  try { return new Response(await readFile(file), { headers: { 'Content-Type': MIME[extname(name).toLowerCase()] } }); } catch { return new Response('Not found', { status: 404 }); }
+}
+
+const safeName = (s) => String(s ?? '').replace(/[^\w .()-]/g, '').trim().slice(0, 60) || 'Untitled';
+
+let win = null;
+let output = null;
+let link = null;
+let rpc = null;
+const pending = new Map();
+let rpcSeq = 0;
+const securityLog = (m) => console.warn('[security]', m);
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1560, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0b0b10', title: 'Relighted',
+    show: true, // the smoke too: a hidden window gets no animation frames
+    webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
+  });
+  win.removeMenu();
+  hardenContents(win.webContents, { log: securityLog });
+  // the output window: opened by the editor page itself (it draws into it)
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (!isTrustedUrl(url) || !new URL(url).pathname.endsWith('/renderer/output.html')) { securityLog(`blocked window ${url}`); return { action: 'deny' }; }
+    return { action: 'allow', overrideBrowserWindowOptions: { title: 'Relighted output', backgroundColor: '#000000', autoHideMenuBar: true, width: 960, height: 540, show: !smoke, webPreferences: { backgroundThrottling: false } } };
+  });
+  win.webContents.on('did-create-window', (child) => {
+    output = child;
+    child.removeMenu();
+    hardenContents(child.webContents, { log: securityLog });
+    child.on('closed', () => { output = null; win?.webContents.send('output:closed'); });
+  });
+  win.on('closed', () => { win = null; });
+  win.loadURL(`app://rl/renderer/index.html${smoke ? '?smoke=1' : ''}`);
+}
+
+function registerIpc() {
+  guardIpc(ipcMain, { log: securityLog });
+  ipcMain.handle('app:info', () => ({ version: app.getVersion(), smoke, packaged: app.isPackaged }));
+  ipcMain.handle('displays', () => screen.getAllDisplays().map((d, i) => ({ id: d.id, label: `${i + 1}: ${d.size.width}×${d.size.height}${d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''}` })));
+  ipcMain.handle('output:place', (_e, { display, full }) => {
+    if (!output) return false;
+    const d = screen.getAllDisplays().find((x) => x.id === display) ?? screen.getPrimaryDisplay();
+    output.setFullScreen(false);
+    output.setBounds(d.bounds);
+    if (full) output.setFullScreen(true);
+    output.show();
+    return true;
+  });
+  // patches
+  ipcMain.handle('patch:list', async () => (await readdir(dirs.patches).catch(() => [])).filter((f) => f.endsWith('.json') && f !== '_current.json').map((f) => f.slice(0, -5)));
+  ipcMain.handle('patch:load', async (_e, name) => JSON.parse(await readFile(join(dirs.patches, `${safeName(name)}.json`), 'utf8')));
+  ipcMain.handle('patch:save', async (_e, name, patch) => { await writeFile(join(dirs.patches, `${safeName(name)}.json`), JSON.stringify(patch, null, 1)); return safeName(name); });
+  ipcMain.handle('patch:delete', async (_e, name) => { await unlink(join(dirs.patches, `${safeName(name)}.json`)).catch(() => {}); return true; });
+  ipcMain.handle('patch:current', async (_e, patch) => {
+    const f = join(dirs.patches, '_current.json');
+    if (patch === undefined) return JSON.parse(await readFile(f, 'utf8').catch(() => 'null'));
+    await writeFile(f, JSON.stringify(patch)); return true;
+  });
+  ipcMain.handle('patch:export', async (_e, patch) => {
+    const r = await dialog.showSaveDialog(win, { defaultPath: `${safeName(patch?.name)}.relighted.json`, filters: [{ name: 'Relighted patch', extensions: ['json'] }] });
+    if (r.canceled || !r.filePath) return null;
+    await writeFile(r.filePath, JSON.stringify(patch, null, 1)); return r.filePath;
+  });
+  ipcMain.handle('patch:import', async () => {
+    const r = await dialog.showOpenDialog(win, { filters: [{ name: 'Relighted patch', extensions: ['json'] }], properties: ['openFile'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return JSON.parse(await readFile(r.filePaths[0], 'utf8'));
+  });
+  // images
+  ipcMain.handle('asset:list', async () => (await readdir(dirs.assets).catch(() => [])).filter((f) => IMAGE_EXT.has(extname(f).toLowerCase())));
+  ipcMain.handle('asset:import', async () => {
+    const r = await dialog.showOpenDialog(win, { filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }], properties: ['openFile', 'multiSelections'] });
+    const out = [];
+    for (const f of r.filePaths ?? []) { const n = `${Date.now().toString(36)}-${safeName(basename(f, extname(f)))}${extname(f).toLowerCase()}`; await copyFile(f, join(dirs.assets, n)); out.push(n); }
+    return out;
+  });
+  ipcMain.handle('asset:delete', async (_e, name) => { await unlink(join(dirs.assets, basename(String(name)))).catch(() => {}); return true; });
+  // AI
+  const ai = new AiClient(join(appDir, 'ai.json'), (url, opts) => net.fetch(url, opts), {
+    encrypt: (text) => (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(text).toString('base64') : null),
+    decrypt: (b64) => safeStorage.decryptString(Buffer.from(b64, 'base64')),
+  });
+  ipcMain.handle('ai:status', () => ai.status());
+  ipcMain.handle('ai:configure', (_e, o) => ai.configure(o));
+  ipcMain.handle('ai:ask', (_e, prompt) => ai.ask(prompt, { timeoutMs: 60000 }));
+  ipcMain.handle('ai:image', async (_e, prompt, label) => {
+    const img = await ai.image(prompt);
+    const ext = img.mime.includes('jpeg') ? '.jpg' : img.mime.includes('webp') ? '.webp' : '.png';
+    const name = `${Date.now().toString(36)}-${safeName(label || prompt).slice(0, 30).replace(/\s+/g, '-')}${ext}`;
+    await writeFile(join(dirs.assets, name), Buffer.from(img.data, 'base64'));
+    return name;
+  });
+  // AI agents (MCP)
+  ipcMain.on('rpc:reply', (_e, { id, result, error }) => {
+    const p = pending.get(id); if (!p) return;
+    pending.delete(id); clearTimeout(p.timer);
+    if (error) p.reject(new Error(error)); else p.resolve(result);
+  });
+  ipcMain.handle('mcp:info', () => mcpInfo());
+  ipcMain.handle('open:external', (_e, url) => { if (/^https:\/\//.test(String(url))) shell.openExternal(String(url)); });
+  // Reboxed link
+  ipcMain.handle('link:state', () => link?.state ?? { connected: false });
+  ipcMain.on('smoke:done', (_e, report) => finishSmoke(report));
+}
+
+/** The command that adds Relighted to Claude Code. */
+function mcpInfo() {
+  const script = join(srcRoot, 'mcp', 'server.mjs').replace(`app.asar${sep}`, `app.asar.unpacked${sep}`);
+  const exe = process.execPath;
+  return { exe, script, command: `claude mcp add relighted -s user -e ELECTRON_RUN_AS_NODE=1 -- "${exe}" "${script}"${app.isPackaged ? '' : ` "${srcRoot}"`}`, port: rpc?.port ?? null };
+}
+
+/** Ask the editor page (it holds the patch and the engine). */
+function callPage(method, params) {
+  if (!win) return Promise.reject(new Error('Relighted has no window'));
+  const id = ++rpcSeq;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error('Relighted did not answer in 20 s')); }, 20000);
+    pending.set(id, { resolve, reject, timer });
+    win.webContents.send('rpc:call', { id, method, params });
+  });
+}
+
+// ---- smoke: the page runs its checks; then the MCP server is started like Claude Code would
+let smokeTimer = null;
+async function finishSmoke(report) {
+  clearTimeout(smokeTimer);
+  try {
+    report.steps.push(await mcpSmoke());
+  } catch (err) { report.steps.push({ name: 'MCP server answers like for Claude Code', ok: false, info: String(err.message ?? err) }); }
+  report.ok = report.steps.every((s) => s.ok);
+  const shot = process.argv.find((x) => x.startsWith('--shot='))?.slice(7);
+  if (shot && win) { await new Promise((r) => setTimeout(r, 600)); await writeFile(shot, (await win.webContents.capturePage()).toPNG()); }
+  process.stdout.write(`${JSON.stringify(report)}\n`);
+  app.exit(report.ok ? 0 : 1);
+}
+
+function mcpSmoke() {
+  const { exe, script } = mcpInfo();
+  return new Promise((resolve) => {
+    const p = spawn(exe, [script, ...(app.isPackaged ? [] : [srcRoot])], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', RELIGHTED_DIR: appDir }, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = ''; const got = [];
+    const done = (ok, info) => { try { p.kill(); } catch { /* gone */ } resolve({ name: 'MCP server answers like for Claude Code (initialize, tools/list, add a node, screenshot)', ok, info }); };
+    const t = setTimeout(() => done(false, `timeout · ${out.slice(0, 300)}`), 20000);
+    p.stdout.setEncoding('utf8');
+    p.stdout.on('data', (d) => {
+      out += d; let i;
+      while ((i = out.indexOf('\n')) >= 0) {
+        const line = out.slice(0, i); out = out.slice(i + 1);
+        try { got.push(JSON.parse(line)); } catch { continue; }
+        if (got.length === 4) {
+          clearTimeout(t);
+          const tools = got[1]?.result?.tools?.map((x) => x.name) ?? [];
+          const added = got[2]?.result?.content?.[0]?.text ?? '';
+          const shot = got[3]?.result?.content?.find((c) => c.type === 'image');
+          done(got[0]?.result?.serverInfo?.name === 'relighted' && tools.includes('add_node') && /noise/.test(added) && !!shot?.data, `${tools.length} tools · ${added.slice(0, 80)} · image ${shot ? `${shot.data.length} b64` : 'none'}`);
+        }
+      }
+    });
+    p.stderr.on('data', (d) => { out += String(d); });
+    const send = (o) => p.stdin.write(`${JSON.stringify(o)}\n`);
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'smoke', version: '1' } } });
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'add_node', arguments: { op: 'noise', id: 'mcpnoise' } } });
+    send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'screenshot', arguments: {} } });
+  });
+}
+
+/** Smoke only: a stand-in Reboxed serving one playing deck and a channel fader at 70 %. */
+function fakeReboxed() {
+  return new Promise((resolve) => {
+    const s = http.createServer((req, res) => {
+      if (req.url === '/hello') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ app: 'Reboxed', version: 'smoke' })); return; }
+      if (req.url !== '/live') { res.writeHead(404); res.end(); return; }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+      let phase = 0; let n = 0;
+      const t = setInterval(() => {
+        phase = (phase + 0.12) % 1;
+        const f = { t: Date.now(), master: 0, level: 0.8, decks: [{ loaded: true, playing: true, bpm: 128, phase, beat: 1, bar: 1, level: 0.8, stems: { drums: 0.9, bass: 0.6, other: 0.3, vocals: 0.2 } }], events: n++ % 10 === 0 ? [{ name: 'ChannelFader', deck: 0, value01: 0.7 }] : [] };
+        res.write(`data: ${JSON.stringify(f)}\n\n`);
+      }, 33);
+      req.on('close', () => clearInterval(t));
+    });
+    s.listen(0, '127.0.0.1', () => resolve(s.address().port));
+  });
+}
+
+if (!smoke && !app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+
+app.whenReady().then(async () => {
+  await mkdir(dirs.patches, { recursive: true });
+  await mkdir(dirs.assets, { recursive: true });
+  protocol.handle('app', serveApp);
+  protocol.handle('asset', serveAsset);
+  hardenSession(session.defaultSession);
+  registerIpc();
+  const license = new LicenseManager({ file: join(appDir, 'license.json'), fetch: (url, opts) => net.fetch(url, opts), instanceName: `${hostname()} (Relighted)`, dev: !app.isPackaged && !smoke });
+  await license.load();
+  if (!smoke) license.loadRemoteConfig();
+  ipcMain.handle('license:status', () => license.status());
+  ipcMain.handle('license:activate', (_e, key) => license.activate(key));
+  ipcMain.handle('license:validate', () => license.validate());
+  ipcMain.handle('license:deactivate', () => license.deactivate());
+  rpc = new RpcServer({ file: join(appDir, 'mcp.json'), call: callPage });
+  await rpc.start().catch((err) => console.warn('rpc', err.message));
+  createWindow();
+  let ports;
+  if (smoke) ports = [await fakeReboxed()];
+  link = new ReboxedLink({
+    ports,
+    onFrame: (f) => win?.webContents.send('link:frame', f),
+    onState: (s) => win?.webContents.send('link:state', s),
+  });
+  link.start();
+  if (smoke) smokeTimer = setTimeout(() => { process.stdout.write(`${JSON.stringify({ ok: false, error: 'smoke timeout' })}\n`); app.exit(1); }, 240000);
+});
+
+app.on('window-all-closed', () => { link?.stop(); rpc?.stop(); app.quit(); });
