@@ -3,6 +3,8 @@
 //   uRes (px), uTime (s), uIn0..uIn3 (input images), uPrev (its own last frame), tex(i, uv),
 //   p_<param> uniforms (float; color = vec3; choice = float index), and the helpers below.
 // Inputs not wired read as transparent black.
+// Signal nodes (numbers, not images) come from ./sigops.js and are merged in at the end (kind 'signal').
+import { SIGOPS } from './sigops.js';
 
 export const HEADER = `#version 300 es
 precision highp float;
@@ -493,6 +495,18 @@ vec4 fx(vec2 uv) {
   output: { label: 'Output', group: 'Output', inputs: 1, params: [f('bright', 'Brightness', 0, 2, 1), f('blackout', 'Black out', 0, 1, 0)],
     frag: 'vec4 fx(vec2 uv) { vec4 c = tex(0, uv); return vec4(c.rgb * p_bright * (1.0 - p_blackout), 1.0); }' },
 };
+Object.assign(OPS, SIGOPS);
+
+/** The families of the Add menu (Tab), in order, with their colour. */
+export const FAMILIES = [
+  { id: 'Make', label: 'Image · Make', hint: 'Generators, pictures, video, camera', color: '#33b4c8' },
+  { id: 'Change', label: 'Image · Change', hint: 'Effects on one image', color: '#f29b26' },
+  { id: 'Combine', label: 'Image · Mix', hint: 'Two images or more into one', color: '#b06bff' },
+  { id: 'Signal In', label: 'Signal · In', hint: 'MIDI, Reboxed, beat, sound, LFO, numbers', color: '#3ecf6e' },
+  { id: 'Math', label: 'Signal · Math', hint: 'Remap, binary, logic, smooth, formulas', color: '#e8d44d' },
+  { id: 'Output', label: 'Output', hint: 'What goes on screen', color: '#ff5f7a' },
+];
+export const isSignal = (def) => def?.kind === 'signal';
 
 /** Uniform declarations for one operator's params. */
 export function paramUniforms(def) {

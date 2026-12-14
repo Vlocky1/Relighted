@@ -43,6 +43,7 @@ const curveFn = { lin: (x) => x, sq: (x) => x * x * Math.sign(x), sqrt: (x) => M
 export class Signals {
   constructor() {
     this.v = Object.create(null);   // current values
+    this.midi = { raw: Object.create(null), log: [] }; // MIDI on this computer: raw 0–127 values, recent controls
     this.smoothed = Object.create(null); // per bind (node.param) smoothed outputs
     this.t0 = null; this.last = null;
     this.prevBeat = []; this.prevBar = [];
@@ -55,15 +56,23 @@ export class Signals {
   }
 
   /** A MIDI message from a controller plugged straight into this computer. */
-  takeMidi(data) {
+  takeMidi(data, device = '') {
     const [st, a = 0, b = 0] = data ?? [];
     const type = st & 0xf0; const ch = (st & 0x0f) + 1;
-    let key = null;
-    if (type === 0xb0) { key = `midi.cc.${ch}.${a}`; this.v[key] = b / 127; }
-    else if (type === 0x90 && b > 0) { key = `midi.note.${ch}.${a}`; this.v[key] = b / 127; this.pulses[`hit.${key}`] = 1; }
-    else if (type === 0x80 || type === 0x90) { key = `midi.note.${ch}.${a}`; this.v[key] = 0; }
-    else if (type === 0xe0) { key = `midi.pitch.${ch}`; this.v[key] = ((b << 7) | a) / 16383; }
-    if (key) this.seenCtl.add(key);
+    let key = null; let raw = 0;
+    if (type === 0xb0) { key = `midi.cc.${ch}.${a}`; raw = b; this.v[key] = b / 127; }
+    else if (type === 0x90 && b > 0) { key = `midi.note.${ch}.${a}`; raw = b; this.v[key] = b / 127; this.pulses[`hit.${key}`] = 1; }
+    else if (type === 0x80 || type === 0x90) { key = `midi.note.${ch}.${a}`; raw = 0; this.v[key] = 0; }
+    else if (type === 0xe0) { key = `midi.pitch.${ch}`; raw = (b << 7) | a; this.v[key] = raw / 16383; }
+    if (key) {
+      this.seenCtl.add(key);
+      this.midi.raw[key] = raw;
+      const i = this.midi.log.findIndex((x) => x.key === key);
+      const row = { key, type: key.split('.')[1], channel: ch, number: type === 0xe0 ? 0 : a, raw, device, at: Date.now() };
+      if (i >= 0) this.midi.log.splice(i, 1);
+      this.midi.log.unshift(row);
+      if (this.midi.log.length > 32) this.midi.log.length = 32;
+    }
     return key;
   }
 

@@ -3,7 +3,7 @@
 import { h, toast, modal } from '../dom.js';
 import { PRESETS } from '../../shared/presets.js';
 import { shaderPrompt, patchPrompt, parseJsonAnswer } from '../../shared/ai-prompts.js';
-import { OPS } from '../../shared/ops.js';
+import { OPS, FAMILIES } from '../../shared/ops.js';
 import { SIGNAL_KINDS } from '../../shared/patch.js';
 import { signalCatalogue } from '../../shared/signals.js';
 
@@ -144,35 +144,94 @@ export class Panels {
     if (focus) body.querySelector(`#${focus}`)?.scrollIntoView();
   }
 
-  /** Tab / double-click: a small finder where the mouse is. Enter adds the first match. */
+  /**
+   * Tab / double-click: the Add menu where the mouse is. Families as tabs on top (← → or Tab to
+   * switch), the operators of the family below; typing searches every family. Enter adds.
+   */
   quickAdd(cx, cy, done) {
-    document.querySelector('.quick-add')?.remove();
-    const input = h('input', { type: 'text', placeholder: 'Operator…' });
-    const list = h('div.qa-list');
-    const box = h('div.quick-add', { style: { left: `${Math.min(cx, innerWidth - 260)}px`, top: `${Math.min(cy, innerHeight - 320)}px` } }, input, list);
-    const all = Object.entries(OPS).map(([id, d]) => ({ id, d, text: `${id} ${d.label} ${d.group}`.toLowerCase() }));
+    document.querySelector('.tab-menu')?.remove();
+    const all = Object.entries(OPS).map(([id, d]) => ({ id, d, text: `${id} ${d.label} ${d.group} ${d.help ?? ''}`.toLowerCase() }));
+    const fam = (id) => FAMILIES.find((f) => f.id === id) ?? FAMILIES[0];
+    let current = this.lastFam && FAMILIES.some((f) => f.id === this.lastFam) ? this.lastFam : FAMILIES[0].id;
     let hits = []; let at = 0;
+    const input = h('input', { type: 'text', placeholder: 'Search every family…' });
+    const tabs = h('div.tm-fams');
+    const grid = h('div.tm-grid');
+    const info = h('div.tm-info');
+    const W = 560; const H = 420;
+    const box = h('div.tab-menu', { style: { left: `${Math.max(8, Math.min(cx, innerWidth - W - 8))}px`, top: `${Math.max(8, Math.min(cy, innerHeight - H - 8))}px` } }, input, tabs, grid, info);
     const close = () => { box.remove(); window.removeEventListener('mousedown', outside, true); };
     const outside = (e) => { if (!box.contains(e.target)) close(); };
-    const pick = (id) => { close(); done(id); };
+    const pick = (id) => { this.lastFam = OPS[id].group; close(); done(id); };
+    const describe = (o) => {
+      if (!o) { info.textContent = ''; return; }
+      const f = fam(o.d.group);
+      const ins = o.d.inputs ? `${o.d.inputs} input${o.d.inputs > 1 ? 's' : ''}` : 'no input';
+      info.replaceChildren(...[h('b', { style: { color: f.color } }, o.d.label), h('span', {}, ` · ${f.label} · ${ins}`), o.d.help ? h('p', {}, o.d.help) : null].filter(Boolean));
+    };
     const paint = () => {
       const t = input.value.trim().toLowerCase();
-      hits = all.filter((o) => !t || t.split(/\s+/).every((w) => o.text.includes(w)));
-      hits.sort((a, b) => (b.id.startsWith(t) || b.d.label.toLowerCase().startsWith(t)) - (a.id.startsWith(t) || a.d.label.toLowerCase().startsWith(t)));
+      tabs.replaceChildren(...FAMILIES.map((f) => h(`button${!t && f.id === current ? '.on' : ''}`, { title: f.hint, style: { '--fam': f.color }, onmousedown: (e) => { e.preventDefault(); current = f.id; input.value = ''; at = 0; paint(); input.focus(); } }, f.label)));
+      tabs.querySelectorAll('button').forEach((b, i) => b.style.setProperty('--fam', FAMILIES[i].color));
+      hits = t ? all.filter((o) => t.split(/\s+/).every((w) => o.text.includes(w))) : all.filter((o) => o.d.group === current);
+      if (t) hits.sort((a, b) => (b.id.startsWith(t) || b.d.label.toLowerCase().startsWith(t)) - (a.id.startsWith(t) || a.d.label.toLowerCase().startsWith(t)));
       at = Math.min(at, Math.max(0, hits.length - 1));
-      list.replaceChildren(...hits.slice(0, 40).map((o, i) => h(`button${i === at ? '.on' : ''}`, { dataset: { group: o.d.group }, onmousedown: (e) => { e.preventDefault(); pick(o.id); } }, o.d.label, h('small', {}, o.d.group))));
+      grid.replaceChildren(...(hits.length ? hits.map((o, i) => {
+        const b = h(`button${i === at ? '.on' : ''}`, { title: o.d.help ?? o.d.label, onmouseenter: () => describe(o), onmousedown: (e) => { e.preventDefault(); pick(o.id); } }, o.d.label, t ? h('small', {}, fam(o.d.group).label) : null);
+        b.style.setProperty('--fam', fam(o.d.group).color);
+        return b;
+      }) : [h('p.hint', {}, 'Nothing by that name.')]));
+      grid.querySelector('button.on')?.scrollIntoView({ block: 'nearest' });
+      describe(hits[at]);
     };
+    const cols = () => Math.max(1, Math.round(grid.clientWidth / 130));
     input.addEventListener('input', () => { at = 0; paint(); });
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
+      const t = input.value.trim();
+      const shift = (k) => { const i = FAMILIES.findIndex((f) => f.id === current); current = FAMILIES[(i + k + FAMILIES.length) % FAMILIES.length].id; at = 0; paint(); };
       if (e.key === 'Escape') close();
-      else if (e.key === 'ArrowDown') { at = Math.min(hits.length - 1, at + 1); paint(); e.preventDefault(); }
-      else if (e.key === 'ArrowUp') { at = Math.max(0, at - 1); paint(); e.preventDefault(); }
+      else if (e.key === 'Tab') { e.preventDefault(); input.value = ''; shift(e.shiftKey ? -1 : 1); }
+      else if (e.key === 'ArrowRight' && !t) { e.preventDefault(); at = Math.min(hits.length - 1, at + 1); paint(); }
+      else if (e.key === 'ArrowLeft' && !t) { e.preventDefault(); at = Math.max(0, at - 1); paint(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); at = Math.min(hits.length - 1, at + (t ? 1 : cols())); paint(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); at = Math.max(0, at - (t ? 1 : cols())); paint(); }
+      else if (e.key === 'PageDown') { e.preventDefault(); shift(1); }
+      else if (e.key === 'PageUp') { e.preventDefault(); shift(-1); }
       else if (e.key === 'Enter' && hits[at]) pick(hits[at].id);
     });
     document.body.append(box);
     window.addEventListener('mousedown', outside, true);
     paint(); input.focus();
+  }
+
+  /** A signal wire let go on an image node: pick the knob it drives (and the channel). */
+  bindMenu(from, to, cx, cy) {
+    document.querySelector('.tab-menu')?.remove();
+    const app = this.app;
+    const n = app.patch.nodes[to]; const src = app.patch.nodes[from];
+    const knobs = (OPS[n.op].params ?? []).filter((p) => p.type === 'float' || p.type === 'int');
+    if (!knobs.length) { toast(`${OPS[n.op].label} has no knob a signal can move`, { bad: true }); return; }
+    const chans = app.channelsOf(from);
+    let ch = chans[0] ?? 'value';
+    const chSel = h('select', { onchange: (e) => { ch = e.target.value; } }, ...chans.map((c) => h('option', { value: c, selected: c === ch }, c)));
+    const box = h('div.tab-menu.bind-menu', { style: { left: `${Math.min(cx, innerWidth - 300)}px`, top: `${Math.min(cy, innerHeight - 360)}px` } },
+      h('div.tm-title', {}, h('b', {}, src.label || OPS[src.op].label), ' → ', h('b', {}, n.label || OPS[n.op].label)),
+      chans.length > 1 ? h('div.row', {}, h('span.hint', {}, 'Channel'), chSel) : null,
+      h('div.hint', {}, src.op === 'midiin' ? 'Moves this knob from its min (MIDI 0) to its max (MIDI 127). Tune it with ⚡ in the properties.' : 'Moves this knob from its min (signal 0) to its max (signal 1). Tune it with ⚡ in the properties.'),
+      h('div.tm-list', {}, ...knobs.map((p) => h('button', { onmousedown: (e) => {
+        e.preventDefault(); close();
+        const base = n.params[p.id];
+        const scale = src.op === 'midiin' && ch === 'value' ? (src.params.type === 'pitch' ? 16383 : 127) : 1;
+        app.edit(() => app.api.bind({ id: to, param: p.id, src: `op.${from}.${ch}`, amount: (p.max - p.min) / scale, offset: p.min - base, smooth: 0 }), 'Link signal');
+        app.select(to);
+        toast(`${p.label} follows ${from} › ${ch}`);
+      } }, p.label, n.binds?.[p.id] ? h('small', {}, `⚡ ${n.binds[p.id].src}`) : null))));
+    const close = () => { box.remove(); window.removeEventListener('mousedown', outside, true); };
+    const outside = (e) => { if (!box.contains(e.target)) close(); };
+    document.body.append(box);
+    window.addEventListener('mousedown', outside, true);
+    return box;
   }
 
   /** Your own signals: make, tune, remove. They are saved with the patch. */
@@ -227,7 +286,8 @@ export class Panels {
     const k = (keys, what) => h('div.row', {}, h('kbd', {}, keys), h('span', {}, what));
     modal('Shortcuts', h('div.help', {},
       h('h4', {}, 'Graph'),
-      k('Tab / double-click', 'Find an operator and add it here (after the selected node)'),
+      k('Tab / double-click', 'Add menu: families on top (Tab / Page Up-Down to switch), type to search, Enter adds'),
+      k('Click a node', 'Its properties open on the right'),
       k('Ctrl/Shift + click, Ctrl + drag', 'Select several nodes (box)'),
       k('Ctrl+C / Ctrl+V / Ctrl+X', 'Copy, paste, cut nodes (links between them kept)'),
       k('Ctrl+D', 'Duplicate'), k('Delete', 'Remove the selection'), k('Ctrl+A', 'Select all'),
@@ -238,7 +298,7 @@ export class Panels {
       h('h4', {}, 'Show'),
       k('F11', 'Output full screen on the chosen screen'), k('Ctrl+S', 'Patches'),
       h('h4', {}, 'Signals'),
-      h('p.hint', {}, 'Drag a chip from the bottom strip onto a node, or press ⚡ next to a knob. Learn picks the next control you move: on Reboxed\'s controller, or on a MIDI controller plugged into this computer.')), []);
+      h('p.hint', {}, 'Signal nodes (Tab › Signal · In / Math) are numbers: MIDI In, Reboxed, Beat, LFO… then Range, Binary, Math, Compare, Expression. Wire them together, then drop a signal wire on an image node to drive one of its knobs (drawn dashed). Or press ⚡ next to any knob, and Learn to pick a control by moving it.')), []);
   }
 
   /** The licence window: no Close. Buy Relighted or the pack (one key for both apps), or type a key. */

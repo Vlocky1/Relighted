@@ -1,7 +1,10 @@
-// Right panel: the selected node's knobs. Every number knob can follow a signal (⚡): pick it from the
-// list, or press Learn and move a fader / jog / pad on the controller.
+// Right panel: the properties of the clicked node. Every number knob can follow a signal (⚡): pick it
+// from the list (signal nodes first), or press Learn and move a fader / jog / pad on the controller.
+// Signal nodes also show their values live, and MIDI In the last controls that moved.
 import { h, toast, modal } from '../dom.js';
 import { signalCatalogue } from '../../shared/signals.js';
+import { FAMILIES } from '../../shared/ops.js';
+import { midiKey } from '../../shared/sigops.js';
 
 const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
 const hex = (c) => `#${c.map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, '0')).join('')}`;
@@ -20,21 +23,62 @@ export class Inspector {
     this.lives = [];
     const n = selected && patch.nodes[selected];
     if (!n) {
-      this.el.replaceChildren(h('div.empty', {}, 'Select a node to tune it.', h('p.hint', {}, 'Drag an operator from the left, wire outputs (right dot) into inputs (left dots). Drag a signal from the bottom strip onto a node to make it move with the music.')));
+      this.el.replaceChildren(h('div.empty', {}, h('b', {}, 'Properties'), h('p.hint', {}, 'Click a node to tune it here.'),
+        h('p.hint', {}, 'Tab (or a double-click on the network) opens the Add menu, sorted by family: images to make, change and mix; signals (MIDI, Reboxed, beat…) and maths to drive them.'),
+        h('p.hint', {}, 'Wire a right dot into a left dot. Drop a signal wire on an image node to make one of its knobs move.')));
+      this.chans = null; this.midiList = null;
       return;
     }
     const def = ops[n.op];
+    const sig = def.kind === 'signal';
+    const fam = FAMILIES.find((f) => f.id === def.group);
     const rows = [];
+    const famTag = h('span.famtag', {}, fam?.label ?? def.group);
+    if (fam) famTag.style.setProperty('--fam', fam.color);
+    rows.push(famTag);
     rows.push(h('h3', {}, h('span', {}, def.label), h('input', { type: 'text', value: n.label ?? '', placeholder: n.id, onchange: (e) => { n.label = e.target.value.slice(0, 40) || undefined; this.app.changed('Rename'); } })));
-    const actions = h('div.row', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '6px' } },
-      n.op === 'output' ? null : h('button', { onclick: () => this.app.edit(() => this.app.api.set_output({ id: n.id }), 'Show') }, patch.output === n.id ? '● On screen' : 'Show on screen'),
+    const actions = h('div.actions', {},
+      n.op === 'output' || sig ? null : h('button', { onclick: () => this.app.edit(() => this.app.api.set_output({ id: n.id }), 'Show') }, patch.output === n.id ? '● On screen' : 'Show on screen'),
       def.inputs && n.op !== 'output' ? h(`button${n.bypass ? '.on' : ''}`, { title: 'Let the input through unchanged (B)', onclick: () => this.app.toggleBypass([n.id]) }, n.bypass ? 'Bypassed' : 'Bypass') : null,
       h('button', { onclick: () => this.app.duplicate(n.id) }, 'Duplicate'),
       h('button', { onclick: () => this.app.edit(() => this.app.api.remove_node({ id: n.id }), 'Delete') }, 'Delete'));
     rows.push(actions);
+    if (def.help) rows.push(h('p.hint.help', {}, def.help));
+    this.chans = null; this.midiList = null;
+    if (n.op === 'midiin') rows.push(this.midiMonitor(n));
+    if (def.params?.length) rows.push(h('h5', {}, 'Settings'));
     for (const p of def.params ?? []) rows.push(this.paramRow(n, p));
     if (def.custom) rows.push(...this.codeEditor(n));
+    if (sig) {
+      this.chans = { id: n.id, el: h('div.chanlist'), key: null };
+      rows.push(h('h5', {}, 'Values (live)'), this.chans.el);
+      if (n.op === 'expression') { this.exprErr = h('div.error'); rows.push(this.exprErr); }
+      rows.push(h('p.hint', {}, 'Use them: wire this node into another signal node, or drag its right dot onto an image node to move one of its knobs. Every ⚡ menu also lists them.'));
+      const users = Object.values(patch.nodes).flatMap((m) => Object.entries(m.binds ?? {}).filter(([, b]) => b.src?.startsWith(`op.${n.id}.`)).map(([k, b]) => `${m.label || m.id} › ${ops[m.op].params.find((p) => p.id === k)?.label ?? k} ← ${b.src.split('.').pop()}`));
+      if (users.length) rows.push(h('h5', {}, 'Drives'), ...users.map((u) => h('div.drives', {}, u)));
+    } else {
+      const bound = Object.entries(n.binds ?? {});
+      if (bound.length) rows.push(h('p.hint', {}, `⚡ ${bound.length} knob${bound.length > 1 ? 's' : ''} follow${bound.length > 1 ? '' : 's'} a signal (violet ⚡ below).`));
+    }
     this.el.replaceChildren(...rows);
+  }
+
+  /** MIDI In: the last controls that moved on this computer, Learn, and a click to use one. */
+  midiMonitor(n) {
+    const learn = h(`button.learn${this.app.learning ? '.on' : ''}`, { onclick: () => {
+      if (this.app.learning) { this.app.learning = null; learn.classList.remove('on'); learn.textContent = 'Learn'; return; }
+      learn.classList.add('on'); learn.textContent = 'Move a knob, fader or pad…';
+      this.app.learning = (key) => { this.app.learning = null; if (key.startsWith('midi.')) this.useMidi(n, key); else toast('That came from Reboxed: use a Reboxed node for it', { bad: true }); this.render(); };
+    } }, 'Learn');
+    this.midiList = { id: n.id, el: h('div.midilist'), key: null };
+    return h('div.midimon', {}, h('div.mm-head', {}, h('b', {}, 'MIDI monitor'), learn), this.midiList.el,
+      h('p.hint', {}, 'Every control that moves shows here with its raw value (0–127). Click one to listen to it.'));
+  }
+
+  useMidi(n, key) {
+    const [, type, ch, num] = key.split('.');
+    this.app.edit(() => this.app.api.set_params({ id: n.id, params: { type, channel: +ch, number: +(num ?? 0) } }), 'MIDI');
+    toast(`${n.label || n.id} listens to ${type.toUpperCase()} ${num ?? ''} on channel ${ch}`);
   }
 
   paramRow(n, p) {
@@ -51,17 +95,24 @@ export class Inspector {
       if (n.op === 'image') return this.imageRow(n, p);
       if (n.op === 'video' && p.id === 'file') return this.videoRow(n, p);
       if (n.op === 'camera' && p.id === 'device') return this.cameraRow(n, p);
+      if (n.op === 'reboxed' && p.id === 'key') return this.reboxedRow(n, p);
+      if (n.op === 'expression' || n.op === 'select') return h('div.prow', {}, h('div.pl', {}, h('span', {}, p.label)), h('input', { type: 'text', value: v, style: { width: '100%', fontFamily: 'Consolas, monospace' }, onchange: (e) => set(e.target.value, false) }));
       return h('div.prow', {}, h('div.pl', {}, h('span', {}, p.label)), h('textarea', { rows: 2, value: v, oninput: (e) => set(e.target.value), onchange: () => this.app.commitLight() }));
     }
-    const step = p.type === 'int' ? 1 : (p.max - p.min) / 1000;
-    const em = h('em', {}, fmt(v));
-    const slider = h('input', { type: 'range', min: p.min, max: p.max, step, value: v, oninput: (e) => { set(+e.target.value); em.textContent = fmt(+e.target.value); }, onchange: () => this.app.commitLight() });
+    // wide knobs (−100 000…100 000) get a slider on their usual range, the number field takes any value
+    const [lo, hi] = p.soft ? [Math.min(p.soft[0], v), Math.max(p.soft[1], v)] : [p.min, p.max];
+    const step = p.type === 'int' ? 1 : (hi - lo) / 1000;
+    const em = p.soft || p.type === 'int'
+      ? h('input.num', { type: 'number', value: v, min: p.min, max: p.max, step: p.type === 'int' ? 1 : 'any', onchange: (e) => { set(+e.target.value, false); this.render(); } })
+      : h('em', {}, fmt(v));
+    const show = (x) => { if (em.tagName === 'EM') em.textContent = fmt(x); else em.value = String(+x.toFixed(4)); };
+    const slider = h('input', { type: 'range', min: lo, max: hi, step, value: v, oninput: (e) => { set(+e.target.value); show(+e.target.value); }, onchange: () => this.app.commitLight() });
     slider.addEventListener('dblclick', () => { set(p.default, false); this.render(); });
     const b = n.binds?.[p.id];
     const bindBtn = h(`button.bindbtn${b ? '.bound' : ''}`, { title: b ? `Follows ${b.src}` : 'Follow a signal (music, controller…)', onclick: () => { this.openBind = this.openBind === `${n.id}.${p.id}` ? null : `${n.id}.${p.id}`; this.render(); } }, '⚡');
     const liveBar = h('i');
     const row = h('div.prow', {}, h('div.pl', {}, h('span', {}, p.label), em, bindBtn), slider);
-    if (b) { row.append(h('div.live', {}, liveBar)); this.lives.push({ bar: liveBar, em, id: n.id, param: p.id, p }); }
+    if (b) { row.append(h('div.live', {}, liveBar)); this.lives.push({ bar: liveBar, em, show, id: n.id, param: p.id, p }); }
     if (this.openBind === `${n.id}.${p.id}`) row.append(this.bindBox(n, p, b));
     return row;
   }
@@ -69,7 +120,12 @@ export class Inspector {
   bindBox(n, p, b) {
     const cur = b ?? { src: 'pulse', amount: (p.max - p.min) * 0.5, offset: 0, smooth: 0.2, curve: 'lin' };
     const apply = (patch) => { this.app.beginLight(); this.app.api.bind({ id: n.id, param: p.id, ...cur, ...patch }); Object.assign(cur, patch); this.app.changed('Link signal', { keepPanel: true }); clearTimeout(this.commitT); this.commitT = setTimeout(() => this.app.commitLight(), 600); };
-    const keys = signalCatalogue(4, this.app.patch.signals);
+    const keys = [];
+    for (const m of Object.values(this.app.patch.nodes)) {
+      if (this.app.ops[m.op].kind !== 'signal' || m.id === n.id) continue;
+      for (const c of this.app.channelsOf(m.id)) keys.push({ key: `op.${m.id}.${c}`, label: `${m.label || this.app.ops[m.op].label} › ${c}` });
+    }
+    keys.push(...signalCatalogue(4, this.app.patch.signals));
     for (const k of this.app.signals.seenCtl) if (!keys.some((x) => x.key === k)) keys.push({ key: k, label: k });
     const sel = h('select', { onchange: (e) => apply({ src: e.target.value }) }, ...keys.map((k) => h('option', { value: k.key, selected: k.key === cur.src, title: k.label }, k.key)));
     if (!keys.some((k) => k.key === cur.src)) sel.prepend(h('option', { value: cur.src, selected: true }, cur.src));
@@ -110,6 +166,15 @@ export class Inspector {
     return h('div.prow', {}, h('div.pl', {}, h('span', {}, p.label), h('em', {}, n.params.file ? n.params.file.replace(/^[a-z0-9]+-/, '') : 'none')), h('button', { onclick: pick }, 'Choose a video…'));
   }
 
+  reboxedRow(n, p) {
+    const keys = signalCatalogue(4, []).filter((k) => !k.key.startsWith('my.') && !k.key.startsWith('midi.'));
+    for (const k of this.app.signals.seenCtl) if (k.startsWith('ctl.') && !keys.some((x) => x.key === k)) keys.push({ key: k, label: k });
+    const sel = h('select', { style: { width: '100%' }, onchange: (e) => this.app.edit(() => this.app.api.set_params({ id: n.id, params: { key: e.target.value } }), 'Signal') },
+      ...keys.map((k) => h('option', { value: k.key, selected: k.key === n.params.key, title: k.label }, `${k.key} — ${k.label}`)));
+    if (!keys.some((k) => k.key === n.params.key)) sel.prepend(h('option', { value: n.params.key, selected: true }, n.params.key));
+    return h('div.prow', {}, h('div.pl', {}, h('span', {}, p.label)), sel);
+  }
+
   cameraRow(n, p) {
     const sel = h('select', { onchange: (e) => this.app.edit(() => this.app.api.set_params({ id: n.id, params: { device: e.target.value } }), 'Camera') }, h('option', { value: '' }, 'Default camera'));
     navigator.mediaDevices?.enumerateDevices().then((ds) => {
@@ -141,7 +206,34 @@ export class Inspector {
       const v = this.app.engine.last?.[l.id]?.[l.param];
       if (v === undefined) continue;
       l.bar.style.width = `${Math.max(0, Math.min(1, (v - l.p.min) / (l.p.max - l.p.min))) * 100}%`;
-      l.em.textContent = fmt(v);
+      if (document.activeElement !== l.em) l.show(v);
+    }
+    // a signal node: its channels
+    const c = this.chans;
+    if (c && this.app.patch.nodes[c.id]) {
+      const ch = this.app.sigOuts?.[c.id] ?? [];
+      const key = ch.map(([k]) => k).join(',');
+      if (key !== c.key) {
+        c.key = key; c.rows = ch.map(([k]) => { const v = h('em'); const bar = h('i'); return { k, v, bar, el: h('div.chan', { title: `op.${c.id}.${k} — in every ⚡ menu` }, h('span', {}, k), h('div.cbar', {}, bar), v) }; });
+        c.el.replaceChildren(...c.rows.map((r) => r.el));
+      }
+      ch.forEach(([, v], i) => { const r = c.rows[i]; if (!r) return; r.v.textContent = fmt(v); const a = Math.abs(v); r.bar.style.width = `${(a <= 1 ? a : a <= 127 ? a / 127 : 1) * 100}%`; });
+      if (this.exprErr) this.exprErr.textContent = this.app.sigStore?.get(c.id)?.err ?? '';
+    }
+    // MIDI In: what moved lately
+    const m = this.midiList;
+    if (m && this.app.patch.nodes[m.id]) {
+      const log = this.app.signals.midi.log;
+      const n = this.app.patch.nodes[m.id];
+      const mine = midiKey(n.params);
+      const key = log.map((x) => `${x.key}:${x.raw}`).join('|') + mine;
+      if (key !== m.key) {
+        m.key = key;
+        const fresh = Date.now() - 400;
+        m.el.replaceChildren(...(log.length ? log.slice(0, 12).map((x) => h(`button.midirow${x.at > fresh ? '.hot' : ''}${x.key === mine || (!n.params.channel && x.type === n.params.type && (x.type === 'pitch' || x.number === n.params.number)) ? '.mine' : ''}`, { title: x.device ? `From ${x.device} — click to listen to it` : 'Click to listen to it', onclick: () => this.useMidi(n, x.key) },
+          h('span', {}, x.type === 'cc' ? 'CC' : x.type === 'note' ? 'Note' : 'Pitch'), h('span', {}, x.type === 'pitch' ? '' : String(x.number)), h('span', {}, `ch ${x.channel}`), h('div.cbar', {}, h('i', { style: { width: `${(x.raw / (x.type === 'pitch' ? 16383 : 127)) * 100}%` } })), h('em', {}, String(x.raw))))
+          : [h('p.hint', {}, 'Nothing yet: move a knob or hit a pad on a MIDI controller plugged into this computer.')]));
+      }
     }
   }
 }
