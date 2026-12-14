@@ -42,8 +42,8 @@ export class ReboxedLink {
 
   stop() {
     this.stopped = true;
-    clearTimeout(this.timer);
-    this.req?.destroy(); this.req = null;
+    clearTimeout(this.timer); clearTimeout(this.watch);
+    const req = this.req; this.req = null; req?.destroy();
     this.set({ connected: false, port: null });
   }
 
@@ -69,21 +69,35 @@ export class ReboxedLink {
       if (res.statusCode !== 200) { res.resume(); this.req = null; this.later(3000); return; }
       this.set({ connected: true, port, version });
       res.setEncoding('utf8');
+      this.alive();
       res.on('data', (d) => {
+        this.alive();
         buf += d;
         if (buf.length > 4e6) buf = '';
         const [msgs, rest] = parseSse(buf); buf = rest;
         for (const m of msgs) { try { this.onFrame(JSON.parse(m)); } catch { /* bad frame */ } }
       });
       res.on('end', () => this.drop());
+      res.on('close', () => this.drop());
+      res.on('error', () => this.drop());
     });
     req.on('error', () => this.drop());
+    req.on('close', () => this.drop());
     this.req = req;
   }
 
+  /** Reboxed sends ~30 frames a second: silence means it is gone (killed, updated, asleep). */
+  alive() {
+    clearTimeout(this.watch);
+    this.watch = setTimeout(() => this.drop(), this.silenceMs ?? 4000);
+  }
+
   drop() {
+    clearTimeout(this.watch);
     if (!this.req) return;
+    const req = this.req;
     this.req = null;
+    req.destroy();
     this.set({ connected: false, port: null });
     this.later(1500);
   }
