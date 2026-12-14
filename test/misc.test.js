@@ -23,6 +23,7 @@ test('prompts carry the contract and the catalogue', () => {
 
 test('every operator gives a full shader with its uniforms', () => {
   for (const [id, d] of Object.entries(OPS)) {
+    if (d.kind === 'signal') continue; // numbers, no shader
     const src = fragmentFor(d, d.custom ? d.template : null);
     assert.match(src, /^#version 300 es/, id);
     assert.match(src, /vec4 fx\(vec2 uv\)/, id);

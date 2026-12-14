@@ -270,6 +270,7 @@ export class Engine {
     for (const id of order) {
       const node = patch.nodes[id];
       const def = this.ops[node.op];
+      if (def.kind === 'signal') continue; // numbers, evaluated by the app
       if (node.bypass && def.inputs) continue; // shows its first input instead
       const p = this.programFor(node);
       const t = this.target(node);

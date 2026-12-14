@@ -86,7 +86,7 @@ function createWindow() {
     child.on('closed', () => { output = null; win?.webContents.send('output:closed'); });
   });
   win.on('closed', () => { win = null; });
-  win.loadURL(`app://rl/renderer/index.html${smoke ? '?smoke=1' : ''}`);
+  win.loadURL(`app://rl/renderer/index.html${smoke ? `?smoke=1${process.argv.includes('--menu') ? '&menu=1' : ''}` : ''}`);
 }
 
 function registerIpc() {

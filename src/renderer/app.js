@@ -1,7 +1,8 @@
 // Relighted editor: patch state, the shared API (the UI and AI agents use the same calls), the render
 // loop, the output window, the Reboxed link, MIDI, updates and the self-test.
 import { h, toast } from './dom.js';
-import { OPS } from '../shared/ops.js';
+import { OPS, FAMILIES } from '../shared/ops.js';
+import { evalSignals } from '../shared/sigops.js';
 import * as P from '../shared/patch.js';
 import { Signals, signalCatalogue } from '../shared/signals.js';
 import { PRESETS } from '../shared/presets.js';
@@ -12,7 +13,6 @@ import { Inspector } from './editor/inspector.js';
 import { Panels } from './editor/panels.js';
 import { AudioIn } from './audio-in.js';
 
-const STRIP = ['pulse', 'beat', 'bar', 'level', 'drums', 'bass', 'other', 'vocals', 'lfo.sin4', 'mix.crossfader', 'ctl.jogabs.1', 'ctl.jogabs.2', 'audio.level'];
 const CFG_KEY = 'relighted.cfg';
 const UPDATE_EVERY = 30 * 60 * 1000;
 
@@ -24,6 +24,8 @@ export class App {
     this.selection = new Set();    // every selected node (Ctrl/Shift + click, box)
     this.undoStack = []; this.redoStack = [];
     this.signals = new Signals();
+    this.sigStore = new Map();     // signal nodes' state between frames
+    this.sigOuts = {};             // signal nodes' channels this frame
     this.cfg = { display: null, res: '1280x720', audioIn: '', viewer: 'output', ...JSON.parse(localStorage.getItem(CFG_KEY) || '{}') };
     this.audioIn = new AudioIn();
     this.learning = null;
@@ -56,71 +58,28 @@ export class App {
       h('button.icon', { title: 'Undo (Ctrl+Z)', onclick: () => this.undo() }, '↶'),
       h('button.icon', { title: 'Redo (Ctrl+Y)', onclick: () => this.redo() }, '↷'),
       h('span.sep'),
-      h('button', { title: 'Your own signals: sliders, LFOs, counters, triggers…', onclick: () => this.panels.signals() }, '∿ Signals'),
-      h('button.ai', { onclick: () => this.panels.ai() }, '✦ Create with AI'),
+      h('button.add-btn', { title: 'Add a node (Tab)', onclick: (e) => { const r = e.target.getBoundingClientRect(); this.quickAdd(r.left, r.bottom + 4); } }, '+ Add'),
+      h('button.ai', { onclick: () => this.panels.ai() }, '✦ AI'),
       h('span.grow'),
-      this.licPill, this.fpsPill, this.beatPill, this.midiPill, this.linkPill, h('span.sep'), this.outBtn,
+      this.outBtn,
       h('button.icon', { title: 'Shortcuts', onclick: () => this.panels.help() }, '?'),
       this.verBtn,
       h('button', { onclick: () => this.panels.settings() }, 'Settings'));
-    // operators, with a search field
-    const groups = {};
-    for (const [id, d] of Object.entries(OPS)) (groups[d.group] ??= []).push([id, d]);
-    this.opButtons = [];
-    const search = h('input.op-search', { type: 'text', placeholder: 'Find an operator…  (Tab)', oninput: (e) => this.filterOps(e.target.value),
-      onkeydown: (e) => { if (e.key === 'Enter') { const b = this.opButtons.find((x) => !x.el.hidden); if (b) b.el.click(); } if (e.key === 'Escape') { e.target.value = ''; this.filterOps(''); e.target.blur(); } } });
-    const lists = Object.entries(groups).map(([g, list]) => {
-      const head = h('h4', {}, g);
-      const items = list.map(([id, d]) => {
-        const b = h('button.op', { draggable: true, dataset: { group: d.group }, title: `${d.label} · ${d.inputs} input(s) — click to add, or drag onto the graph`, onclick: () => this.addOp(id) }, d.label, d.inputs ? h('small', {}, '◂'.repeat(d.inputs)) : null);
-        b.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/relighted-op', id));
-        this.opButtons.push({ el: b, id, text: `${id} ${d.label} ${d.group}`.toLowerCase(), head });
-        return b;
-      });
-      return [head, ...items];
-    });
-    this.searchEl = search;
-    const palette = h('div.palette', {}, search, ...lists);
     // monitor: the output, or the selected node (viewer)
     this.viewCanvas = h('canvas.viewer', { width: 640, height: 360, hidden: this.cfg.viewer !== 'selected' });
     this.viewCtx = this.viewCanvas.getContext('2d');
     this.viewTag = h('button.tag', { title: 'Show the output or the selected node here', onclick: () => this.setCfg({ viewer: this.cfg.viewer === 'selected' ? 'output' : 'selected' }) }, 'OUTPUT');
     const side = h('div.side', {}, h('div.monitor', {}, this.monitorCanvas, this.viewCanvas, this.viewTag), this.inspector.el);
-    this.strip = h('div.signals');
-    root.append(top, palette, this.graph.el, side, this.strip);
-    this.renderStrip();
+    // status bar: what is linked, the beat, the speed — nothing to grab
+    const legend = h('div.legend', {}, ...FAMILIES.map((f) => { const x = h('span', { title: f.hint }, f.label); x.style.setProperty('--fam', f.color); return x; }));
+    this.status = h('div.status', {}, this.linkPill, this.midiPill, this.beatPill, legend, h('span.grow'), this.licPill, this.fpsPill);
+    root.append(top, this.graph.el, side, this.status);
     this.graph.render(); this.inspector.render();
     this.applyViewer();
     window.addEventListener('keydown', (e) => this.key(e));
     window.addEventListener('copy', (e) => { if (this.typing(e)) return; if (this.copySelection()) { e.clipboardData.setData('text/plain', JSON.stringify(this.clip)); e.preventDefault(); } });
     window.addEventListener('cut', (e) => { if (this.typing(e)) return; if (this.copySelection()) { e.clipboardData.setData('text/plain', JSON.stringify(this.clip)); e.preventDefault(); this.deleteSelection('Cut'); } });
     window.addEventListener('paste', (e) => { if (this.typing(e)) return; const t = e.clipboardData.getData('text/plain'); let clip = null; try { clip = JSON.parse(t); } catch { clip = this.clip; } if (clip?.relighted === 'nodes') { e.preventDefault(); this.paste(clip); } });
-  }
-
-  /** The bottom strip: live signals (drag one onto a node), then your own, sliders movable live. */
-  renderStrip() {
-    const chip = (k, extra = null) => {
-      const bar = h('i');
-      const label = signalCatalogue(4, this.patch.signals).find((x) => x.key === k)?.label ?? k;
-      const el = h('div.sig', { draggable: true, title: `${label} — drag onto a node` }, h('b', {}, k), h('div.bar', {}, bar), extra);
-      el.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/relighted-signal', k));
-      return { k, bar, el };
-    };
-    const mine = (this.patch.signals ?? []).map((c) => {
-      const extra = c.kind === 'slider' ? h('input.mini', { type: 'range', min: 0, max: 1, step: 0.001, value: c.value, draggable: false,
-        onmousedown: (e) => e.stopPropagation(), oninput: (e) => { c.value = +e.target.value; this.changed('Slider', { keepPanel: true, quiet: true }); } }) : null;
-      const s = chip(`my.${c.name}`, extra); s.el.classList.add('mine'); return s;
-    });
-    this.stripEls = [...mine, ...STRIP.map((k) => chip(k))];
-    const add = h('button.sig-add', { title: 'Make your own signal', onclick: () => this.panels.signals() }, '+ ∿');
-    this.strip.replaceChildren(add, ...this.stripEls.map((s) => s.el));
-  }
-
-  filterOps(q) {
-    const t = q.trim().toLowerCase();
-    const shown = new Set();
-    for (const b of this.opButtons) { b.el.hidden = !!t && !t.split(/\s+/).every((w) => b.text.includes(w)); if (!b.el.hidden) shown.add(b.head); }
-    for (const b of this.opButtons) b.head.hidden = !shown.has(b.head);
   }
 
   typing(e) { return !!e.target.closest?.('input, textarea, select, [contenteditable]'); }
@@ -199,8 +158,6 @@ export class App {
       if (this.frameNext) { this.frameNext = false; requestAnimationFrame(() => this.graph.frame()); }
       if (!keepPanel) this.inspector.render();
       if (this.nameInput.value !== this.patch.name && document.activeElement !== this.nameInput) this.nameInput.value = this.patch.name;
-      const sigKey = JSON.stringify((this.patch.signals ?? []).map((s) => [s.name, s.kind]));
-      if (sigKey !== this.stripKey) { this.stripKey = sigKey; this.renderStrip(); }
     }
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => window.rl.patch.current(this.patch), 800);
@@ -220,7 +177,8 @@ export class App {
       const src = from ? this.patch.nodes[from] : null;
       const pos = at ?? (src ? { x: src.x + 240, y: src.y } : this.graph.centre());
       const n = this.api.add_node({ op, x: pos.x, y: pos.y });
-      if (src && OPS[op].inputs && OPS[op].group !== 'Make') this.api.connect({ from, to: n.id, slot: 0 });
+      const same = (OPS[src?.op]?.kind === 'signal') === (OPS[op].kind === 'signal');
+      if (src && same && OPS[op].inputs && OPS[op].group !== 'Make' && OPS[op].group !== 'Signal In') this.api.connect({ from, to: n.id, slot: 0 });
       return n.id;
     }, 'Add');
     if (id) this.select(id);
@@ -228,7 +186,18 @@ export class App {
   }
 
   /** Tab / double-click: type to find an operator, Enter adds it where the mouse is. */
-  quickAdd(cx, cy) { this.panels.quickAdd(cx, cy, (op) => this.addOp(op, (() => { const w = this.graph.toWorld(cx, cy); return { x: w.x - 98, y: w.y - 30 }; })())); }
+  quickAdd(cx, cy) {
+    const r = this.graph.el.getBoundingClientRect();
+    const inGraph = cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom;
+    this.panels.quickAdd(cx, cy, (op) => this.addOp(op, inGraph ? (() => { const w = this.graph.toWorld(cx, cy); return { x: w.x - 98, y: w.y - 30 }; })() : null));
+  }
+
+  /** The channels a signal node gives (known after its first frame). */
+  channelsOf(id) {
+    const n = this.patch.nodes[id]; const def = OPS[n?.op];
+    if (!n || def?.kind !== 'signal') return [];
+    return this.sigStore.get(id)?.chans ?? def.channels(['value'], n.params) ?? ['value'];
+  }
 
   deleteSelection(label = 'Delete') {
     const ids = this.selectedIds(); if (!ids.length) return;
@@ -271,7 +240,7 @@ export class App {
     const brief = (n) => ({ id: n.id, op: n.op, label: n.label, x: n.x, y: n.y, params: n.params, inputs: n.inputs, binds: n.binds, ...(n.bypass ? { bypass: true } : {}), ...(n.code ? { code: n.code } : {}), ...(app.engine?.errors.get(n.id) ? { error: app.engine.errors.get(n.id) } : {}) });
     return {
       get_patch: () => ({ name: app.patch.name, output: app.patch.output, nodes: Object.values(app.patch.nodes).map(brief), signals: app.patch.signals ?? [], reboxed: app.signals.linked(performance.now() / 1000) }),
-      list_operators: () => ({ operators: Object.fromEntries(Object.entries(OPS).map(([id, d]) => [id, { label: d.label, group: d.group, inputs: d.inputs, params: d.params }])), shaderContract: SHADER_CONTRACT }),
+      list_operators: () => ({ operators: Object.fromEntries(Object.entries(OPS).map(([id, d]) => [id, { label: d.label, group: d.group, kind: d.kind ?? 'image', inputs: d.inputs, params: d.params, ...(d.help ? { help: d.help } : {}) }])), families: FAMILIES.map((f) => ({ id: f.id, label: f.label, hint: f.hint })), signalNodes: 'Signal nodes publish op.<id>.<channel>: bind any image knob to it (bind src "op.<id>.<channel>"), or connect signal nodes together.', shaderContract: SHADER_CONTRACT }),
       list_signals: () => ({ signals: signalCatalogue(4, app.patch.signals).map((s) => ({ ...s, value: +app.signals.get(s.key).toFixed(3) })), controllerSeen: [...app.signals.seenCtl], kinds: P.SIGNAL_KINDS }),
       add_node: ({ op, id, x, y, params, code }) => {
         const at = x === undefined ? app.freeSpot() : { x, y: y ?? 0 };
@@ -422,7 +391,7 @@ export class App {
       const access = await navigator.requestMIDIAccess({ sysex: false });
       const hook = () => {
         const ins = [...access.inputs.values()];
-        for (const i of ins) i.onmidimessage = (m) => this.onMidi(m.data);
+        for (const i of ins) i.onmidimessage = (m) => this.onMidi(m.data, i.name);
         this.midiPill.classList.toggle('ok', ins.length > 0);
         this.midiPill.lastChild.textContent = ins.length ? `MIDI ${ins.length}` : 'MIDI';
         this.midiPill.title = ins.length ? `MIDI in: ${ins.map((i) => i.name).join(', ')}` : 'No MIDI controller plugged in';
@@ -431,8 +400,8 @@ export class App {
     } catch { this.midiPill.title = 'MIDI is not available'; }
   }
 
-  onMidi(data) {
-    const key = this.signals.takeMidi(data);
+  onMidi(data, device = '') {
+    const key = this.signals.takeMidi(data, device);
     if (key && this.learning && (data[0] & 0xf0) !== 0x80 && !((data[0] & 0xf0) === 0x90 && data[2] === 0)) this.learning(key);
   }
 
@@ -465,6 +434,7 @@ export class App {
       const now = performance.now() / 1000; const dt = now - last; last = now;
       const a = this.audioIn.read(dt); if (a) this.signals.takeAudio(a);
       this.signals.tick(now);
+      try { this.sigOuts = evalSignals(this.patch, OPS, this.signals, this.sigStore, { dt, t: now, midi: this.signals.midi }); } catch (err) { console.error(err); }
       try {
         const t0 = performance.now();
         // only what is seen: the output chain, the cards refreshed this frame, the viewer
@@ -483,7 +453,7 @@ export class App {
       if (now - fpsT >= 1) { this.fps = fpsN / (now - fpsT); fpsT = now; fpsN = 0; this.fpsPill.textContent = `${Math.round(this.fps)} fps · ${gpuMs.toFixed(1)} ms`; this.fpsPill.classList.toggle('slow', this.fps < 45); }
       if (frames % 3 === 0) {
         this.inspector.tick();
-        for (const s of this.stripEls) s.bar.style.width = `${Math.max(0, Math.min(1, Math.abs(this.signals.get(s.k)))) * 100}%`;
+        this.graph.signalValues(this.sigOuts);
         this.beatPill.firstChild.style.background = `rgba(242,155,38,${0.15 + 0.85 * this.signals.get('pulse')})`;
         const bpm = this.signals.get('bpm') * 200;
         this.beatPill.lastChild.textContent = this.signals.linked(now) ? `${bpm.toFixed(1)} BPM` : '—';
@@ -511,15 +481,16 @@ async function smoke(app) {
   try {
     // every operator compiles and draws
     const bad = [];
-    for (const [id, d] of Object.entries(OPS)) {
+    const IMG = Object.entries(OPS).filter(([, d]) => d.kind !== 'signal');
+    for (const [id, d] of IMG) {
       const err = app.engine.check(id, d.custom ? d.template : null);
       if (err) bad.push(`${id}: ${err.split('\n')[0]}`);
     }
-    step(`all ${Object.keys(OPS).length} operators compile`, !bad.length, bad.join(' | '));
+    step(`all ${IMG.length} image operators compile`, !bad.length, bad.join(' | '));
     // generators make an image, effects change it
     const dark = [];
     for (const [id, d] of Object.entries(OPS)) {
-      if (d.inputs || d.source === 'image' || d.source === 'video' || d.source === 'camera' || id === 'output') continue;
+      if (d.kind === 'signal' || d.inputs || d.source === 'image' || d.source === 'video' || d.source === 'camera' || id === 'output') continue;
       const p = P.emptyPatch('t'); P.addNode(p, OPS, id, { id: 'g' });
       app.engine.render(p, app.signals, 1.3, ['g']);
       const m = app.engine.read('g').mean;
@@ -529,7 +500,7 @@ async function smoke(app) {
     // every effect keeps a picture alive (none goes black or crashes on a plasma)
     const deadFx = [];
     for (const [id, d] of Object.entries(OPS)) {
-      if (!d.inputs || d.group === 'Make' || id === 'output' || id === 'freeze') continue;
+      if (d.kind === 'signal' || !d.inputs || d.group === 'Make' || id === 'output' || id === 'freeze') continue;
       const p = P.emptyPatch('t'); P.addNode(p, OPS, 'plasma', { id: 'src' }); P.addNode(p, OPS, id, { id: 'fx' });
       for (let i = 0; i < d.inputs; i++) P.connect(p, 'src', 'fx', i, OPS);
       app.engine.render(p, app.signals, 1.7, ['fx']);
@@ -574,13 +545,28 @@ async function smoke(app) {
     let learnt = null; app.learning = (k) => { learnt = k; app.learning = null; };
     app.onMidi([0xb0, 21, 127]); app.onMidi([0x91, 36, 100]);
     step('MIDI in: a knob and a pad become signals, Learn picks the control', app.signals.get('midi.cc.1.21') === 1 && app.signals.get('midi.note.2.36') > 0.7 && learnt === 'midi.cc.1.21', `cc ${app.signals.get('midi.cc.1.21')} · note ${app.signals.get('midi.note.2.36').toFixed(2)} · learnt ${learnt}`);
-    // your own signals: a slider, a counter on the beat, a math of two
-    app.edit(() => { app.api.set_signal({ name: 'smk', kind: 'slider', value: 0.25 }); app.api.set_signal({ name: 'steps', kind: 'counter', beats: 1, steps: 4 }); app.api.set_signal({ name: 'both', kind: 'math', a: 'my.smk', b: 'my.smk', op: 'add' }); }, 'Signals');
-    app.signals.tick(performance.now() / 1000 + 0.01);
-    const chips = [...app.strip.querySelectorAll('.sig.mine b')].map((b) => b.textContent);
-    step('your own signals: slider, step counter, math; shown in the strip', Math.abs(app.signals.get('my.smk') - 0.25) < 1e-9 && Math.abs(app.signals.get('my.both') - 0.5) < 1e-9 && chips.includes('my.steps') && !!app.strip.querySelector('.sig.mine input'),
-      `slider ${app.signals.get('my.smk')} · math ${app.signals.get('my.both')} · counter ${app.signals.get('my.steps').toFixed(2)} · strip ${chips.join(',')}`);
-    app.undo();
+    // signal nodes: a MIDI knob 0–127 → Range 0–1 drives a knob; → Binary shows its bits as lamps
+    app.edit(() => {
+      app.api.add_node({ op: 'midiin', id: 'smkmidi', x: -400, y: 0, params: { type: 'cc', channel: 1, number: 21 } });
+      app.api.add_node({ op: 'range', id: 'smkrange', x: -200, y: 0 }); app.api.connect({ from: 'smkmidi', to: 'smkrange' });
+      app.api.add_node({ op: 'binary', id: 'smkbin', x: -200, y: 140 }); app.api.connect({ from: 'smkmidi', to: 'smkbin' });
+      app.api.add_node({ op: 'colour', id: 'smkcol', x: 0, y: 0 });
+    }, 'Signals');
+    app.onMidi([0xb0, 21, 100], 'Test pad');
+    await wait(150);
+    const menu = app.panels.bindMenu('smkrange', 'smkcol', 300, 300);
+    menu?.querySelector('.tm-list button')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    const bound = app.patch.nodes.smkcol.binds && Object.values(app.patch.nodes.smkcol.binds).some((b) => b.src === 'op.smkrange.value');
+    await wait(150);
+    const lamps = [...(app.graph.cards.get('smkbin')?.el.querySelectorAll('.bits i') ?? [])].map((l) => (l.classList.contains('on') ? 1 : 0)).join('');
+    const dashed = app.graph.svg.querySelectorAll('path.bindwire').length;
+    app.select('smkmidi'); await wait(120);
+    const monitor = app.inspector.el.querySelector('.midirow.mine em')?.textContent;
+    step('signal nodes: MIDI knob 100 → Range → drives a knob (dashed link), Binary lamps, MIDI monitor', Math.abs(app.signals.get('op.smkrange.value') - 100 / 127) < 1e-9 && bound && lamps === '1100100' && dashed >= 1 && monitor === '100',
+      `range ${app.signals.get('op.smkrange.value').toFixed(3)} · bound ${bound} · lamps ${lamps} · dashed ${dashed} · monitor ${monitor}`);
+    app.undo(); app.undo(); app.select(null);
+    // no strip to grab, no operator column: network + properties + status bar
+    step('layout: no bottom strip, no operator list; status bar with link, MIDI, beat', !document.querySelector('.signals, .palette') && !!document.querySelector('.status .pill') && !document.querySelector('.status [draggable=true]'), document.querySelector('.status')?.textContent.slice(0, 80));
     // the editor: add, connect, select several, copy / paste, bypass, undo
     const n0 = Object.keys(app.patch.nodes).length;
     app.edit(() => app.api.add_node({ op: 'blur', id: 'smokeblur' }), 'Add');
@@ -596,11 +582,12 @@ async function smoke(app) {
     const first = Object.values(app.patch.nodes).find((n) => n.op !== 'output').id;
     app.select(first);
     app.quickAdd(400, 300);
-    const qa = document.querySelector('.quick-add input');
+    const fams = [...document.querySelectorAll('.tab-menu .tm-fams button')].map((b) => b.textContent);
+    const qa = document.querySelector('.tab-menu input');
     qa.value = 'kaleid'; qa.dispatchEvent(new Event('input'));
     qa.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
     const k = app.patch.nodes[app.selected];
-    step('Tab: find "kaleid", Enter adds it wired after the selected node', k?.op === 'kaleido' && k.inputs[0] === first && !document.querySelector('.quick-add'), `${k?.op} ← ${k?.inputs?.[0]}`);
+    step('Tab menu: 6 families; find "kaleid", Enter adds it wired after the selected node', fams.length === 6 && k?.op === 'kaleido' && k.inputs[0] === first && !document.querySelector('.tab-menu'), `${fams.join(' / ')} · ${k?.op} ← ${k?.inputs?.[0]}`);
     app.undo();
     // a shader that does not compile is refused, a good one is added
     let refused = false;
@@ -630,6 +617,21 @@ async function smoke(app) {
     }
     // the version button: always there, checks on click
     step('version / update button in the top bar', /^v\d/.test(app.verBtn.textContent) && !app.verBtn.hidden, app.verBtn.textContent);
+    // a scene for the screenshot (--shot): a MIDI knob through Range drives the tunnel, Binary beside it
+    try {
+      app.edit(() => app.api.new_patch({ patch: PRESETS[0] }), 'Shot');
+      const first = Object.values(app.patch.nodes).find((n) => n.op !== 'output');
+      app.edit(() => {
+        app.api.add_node({ op: 'midiin', id: 'knob', x: first.x - 520, y: first.y - 40, params: { type: 'cc', channel: 1, number: 21 } });
+        app.api.add_node({ op: 'range', id: 'to_speed', x: first.x - 290, y: first.y - 40, params: { outLow: 0, outHigh: 1 } }); app.api.connect({ from: 'knob', to: 'to_speed' });
+        app.api.add_node({ op: 'binary', id: 'bits', x: first.x - 290, y: first.y + 120 }); app.api.connect({ from: 'knob', to: 'bits' });
+        const p = OPS[first.op].params.find((x) => x.type === 'float');
+        app.api.bind({ id: first.id, param: p.id, src: 'op.to_speed.value', amount: p.max - p.min, offset: p.min - first.params[p.id] });
+      }, 'Shot');
+      app.onMidi([0xb0, 21, 77], 'DDJ'); app.onMidi([0x90, 36, 127], 'DDJ'); app.onMidi([0xb0, 21, 100], 'DDJ');
+      await wait(200); app.graph.frame(); app.select('knob'); await wait(300);
+      if (new URLSearchParams(location.search).has('menu')) { const r = app.graph.el.getBoundingClientRect(); app.quickAdd(r.left + 30, r.bottom - 440); document.querySelector('.tab-menu input')?.blur(); }
+    } catch (err) { console.error(err); }
   } catch (err) { step('smoke crashed', false, err.stack ?? err); }
   window.rl.smokeDone({ steps });
 }

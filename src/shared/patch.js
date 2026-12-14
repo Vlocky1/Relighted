@@ -94,6 +94,9 @@ export function connect(patch, from, to, slot = 0, ops = null) {
   if (!a) throw new Error(`No node "${from}"`);
   if (!b) throw new Error(`No node "${to}"`);
   if (!(slot >= 0 && slot < b.inputs.length)) throw new Error(`"${b.op}" has no input ${slot}`);
+  if (ops && (ops[a.op]?.kind === 'signal') !== (ops[b.op]?.kind === 'signal')) {
+    throw new Error(ops[a.op]?.kind === 'signal' ? 'A signal drives a knob: drop its wire on the node body, or use ⚡ next to the knob' : 'An image cannot go into a signal node');
+  }
   if (from === to || makesCycle(patch, from, to, ops)) throw new Error('That link would make a loop (use a Feedback node)');
   b.inputs[slot] = from;
 }

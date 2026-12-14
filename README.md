@@ -2,10 +2,11 @@
 
 Visuals that move with your DJ set. A node-based VJ app for Windows, linked to Reboxed.
 
-- **Patch editor**: GPU image nodes (generators, effects, mixes, custom GLSL) wired together, one output on any screen.
+- **Patch editor**: a network of nodes, the properties of the clicked node on the right, one output on any screen. **Tab** opens the Add menu, sorted in six families: Image · Make, Image · Change, Image · Mix, Signal · In, Signal · Math, Output.
+- **Signal nodes** (numbers, shown live on their card): MIDI In (raw 0–127, with a MIDI monitor and Learn), Reboxed, Beat, Sound In, Constant, LFO, Random, Counter → Range, Binary (bits as lamps), Math, Compare / Logic, Round / Steps, Limit, Smooth, Trigger, Toggle, Sample & Hold, Expression (safe formulas: `round(a / 127 * 8)`, `bit(a, 3)`…), Pick Channel, Merge. Drop a signal wire on an image node to drive one of its knobs (drawn dashed).
 - **Reacts to the set**: every number knob can follow a signal — Reboxed decks (beat, bar, BPM, level), stems (drums, bass, other, vocals), the controller (jog, faders, pads, brakes), the mixer, a sound card input, beat-synced LFOs. Learn mode: move a control to link it.
-- **53 operators**: generators (noise, plasma, shapes, tunnel, stars, waves, cells, sparks, text, image, video loop, webcam…), effects (feedback, blur, kaleido, warp, glitch, bloom, polar, ripple, halftone, retro, scroll, freeze, threshold, key…) and mixes (mix, mask, displace, composite, switcher).
-- **Editor**: Tab / double-click quick add, operator search, multi-select, copy / paste, bypass (B), frame all (Home), viewer for the selected node (V), FPS meter.
+- **53 image operators**: generators (noise, plasma, shapes, tunnel, stars, waves, cells, sparks, text, image, video loop, webcam…), effects (feedback, blur, kaleido, warp, glitch, bloom, polar, ripple, halftone, retro, scroll, freeze, threshold, key…) and mixes (mix, mask, displace, composite, switcher).
+- **Editor**: Tab / double-click Add menu with search, multi-select, copy / paste, bypass (B), frame all (Home), viewer for the selected node (V), FPS meter.
 - **Your own signals** (`my.<name>`): sliders, beat-synced LFOs, random on the beat, step counters, followers, triggers, toggles, math of two signals. MIDI controllers plugged into the computer work directly (`midi.cc.*`, `midi.note.*`).
 - **Updates**: the version button in the top bar checks, downloads and installs a new version.
 - **AI**: Gemini (your own key) writes shaders, whole patches and images. Claude Code can drive Relighted through the bundled MCP server.
@@ -22,7 +23,7 @@ npm run dist       # Windows installer in dist/
 
 ## Link with Reboxed
 
-Reboxed 1.51+ serves its decks, mixer and controller events on `127.0.0.1:47820` (Server-Sent Events, *Preferences › Decks & Mixer › Visuals (Relighted)*). Relighted finds it on its own.
+Reboxed 1.51+ serves its decks, mixer and controller events on `127.0.0.1:47820` (Server-Sent Events; in Reboxed 1.52+ it is the RELIGHTED extension, *Preferences › Mods / Plugins*). Relighted finds it on its own, and finds it again after Reboxed restarts.
 
 ## Claude Code
 
@@ -36,7 +37,7 @@ Tools: `get_patch`, `list_operators`, `list_signals`, `add_node`, `set_params`, 
 
 ## Code
 
-- `src/shared/` — pure logic: operators (GLSL), patch edits, signals, AI prompts, licence state
+- `src/shared/` — pure logic: image operators (GLSL), signal nodes (`sigops.js`), patch edits, signals, AI prompts, licence state
 - `src/renderer/` — editor UI and the WebGL2 engine
 - `src/main/` — windows, Reboxed link, local door for agents, Gemini, licence (Dodo)
 - `src/mcp/server.mjs` — MCP server (stdio, no dependencies)
