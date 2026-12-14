@@ -73,6 +73,7 @@ function createWindow() {
     webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
   });
   win.removeMenu();
+  if (!smoke) win.maximize(); // full screen in a window, like Reboxed
   hardenContents(win.webContents, { log: securityLog });
   // the output window: opened by the editor page itself (it draws into it)
   win.webContents.setWindowOpenHandler(({ url }) => {
