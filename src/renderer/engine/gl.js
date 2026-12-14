@@ -1,7 +1,7 @@
 // WebGL2 engine: renders a patch node by node, each into its own texture, then the output node
 // onto the canvas. Parameters that follow a signal are computed every frame.
 import { fragmentFor } from '../../shared/ops.js';
-import { renderOrder } from '../../shared/patch.js';
+import { renderOrder, resolveBypass } from '../../shared/patch.js';
 
 const VERT = `#version 300 es
 in vec2 aPos; out vec2 vUv;
@@ -117,7 +117,7 @@ export class Engine {
   }
 
   needsPrev(node) {
-    return node.op === 'feedback' || (this.ops[node.op]?.custom && /uPrev/.test(node.code ?? ''));
+    return !!this.ops[node.op]?.usesPrev || (this.ops[node.op]?.custom && /uPrev/.test(node.code ?? ''));
   }
 
   target(node) {
@@ -130,6 +130,30 @@ export class Engine {
 
   /** The texture a node shows right now. */
   texOf(id) { const t = this.targets.get(id); return t ? t.a.tex : null; }
+
+  /** What a node shows in the patch (a bypassed node shows its first input). */
+  shown(patch, id) { return resolveBypass(patch, id); }
+
+  /** Stop a video / camera source and free its texture. */
+  dropSource(id) {
+    const s = this.sources.get(id); if (!s) return;
+    if (s.video) { try { s.video.pause(); s.video.removeAttribute('src'); s.video.srcObject = null; s.video.load(); } catch { /* gone */ } }
+    s.stream?.getTracks().forEach((t) => t.stop());
+    this.gl.deleteTexture(s.tex);
+    this.sources.delete(id);
+  }
+
+  /** A moving picture (video file or camera) drawn into the node's texture when it has a new frame. */
+  movingTex(s, params) {
+    const v = s.video;
+    if (!v || v.readyState < 2 || !v.videoWidth) return s.tex;
+    const stamp = `${v.currentTime}:${params.fit}:${this.w}`;
+    if (s.stamp === stamp && !s.live) return s.tex;
+    s.stamp = stamp;
+    s.canvas ??= document.createElement('canvas');
+    this.upload(s.tex, this.fit(v, params.fit, s.canvas, v.videoWidth, v.videoHeight));
+    return s.tex;
+  }
 
   /** Canvas-made images for Text / Image nodes. */
   sourceTex(node, params) {
@@ -164,15 +188,53 @@ export class Engine {
       } else if (s.img && s.fitKey !== params.fit) { this.upload(s.tex, this.fit(s.img, params.fit)); s.fitKey = params.fit; }
       return s.tex;
     }
+    if (def.source === 'video') {
+      const file = params.file || '';
+      if (s && s.file !== file) { this.dropSource(node.id); s = null; }
+      if (!s) {
+        s = { tex: this.makeTex(1, 1, new Uint8Array([0, 0, 0, 0])), file };
+        this.sources.set(node.id, s);
+        if (file) {
+          const v = document.createElement('video');
+          Object.assign(v, { muted: true, loop: true, playsInline: true, crossOrigin: 'anonymous', src: this.resolveAsset(file) });
+          v.play().catch(() => {});
+          s.video = v;
+        }
+      }
+      if (s.video) {
+        const sp = Math.max(0, Math.min(4, params.speed ?? 1));
+        if (sp < 0.05) { if (!s.video.paused) s.video.pause(); }
+        else { if (Math.abs(s.video.playbackRate - sp) > 0.01) s.video.playbackRate = sp; if (s.video.paused) s.video.play().catch(() => {}); }
+      }
+      return this.movingTex(s, params);
+    }
+    if (def.source === 'camera') {
+      const dev = params.device || '';
+      if (s && s.device !== dev) { this.dropSource(node.id); s = null; }
+      if (!s) {
+        s = { tex: this.makeTex(1, 1, new Uint8Array([0, 0, 0, 0])), device: dev, live: true };
+        this.sources.set(node.id, s);
+        navigator.mediaDevices?.getUserMedia({ video: dev ? { deviceId: { exact: dev } } : { width: 1280, height: 720 }, audio: false }).then((stream) => {
+          if (this.sources.get(node.id) !== s) { stream.getTracks().forEach((t) => t.stop()); return; }
+          const v = document.createElement('video');
+          Object.assign(v, { muted: true, playsInline: true, srcObject: stream });
+          v.play().catch(() => {});
+          s.video = v; s.stream = stream;
+        }).catch((err) => { s.error = String(err.message ?? err); this.errors.set(node.id, `Camera: ${s.error}`); });
+      }
+      return this.movingTex(s, params);
+    }
     return null;
   }
 
-  fit(img, mode) {
-    const c = document.createElement('canvas'); c.width = this.w; c.height = this.h;
+  fit(img, mode, c = document.createElement('canvas'), iw = img.width, ih = img.height) {
+    if (c.width !== this.w) c.width = this.w;
+    if (c.height !== this.h) c.height = this.h;
     const g = c.getContext('2d');
-    const r = mode === 'stretch' ? null : (mode === 'contain' ? Math.min : Math.max)(this.w / img.width, this.h / img.height);
+    g.clearRect(0, 0, this.w, this.h);
+    const r = mode === 'stretch' ? null : (mode === 'contain' ? Math.min : Math.max)(this.w / iw, this.h / ih);
     if (!r) g.drawImage(img, 0, 0, this.w, this.h);
-    else { const w = img.width * r; const h = img.height * r; g.drawImage(img, (this.w - w) / 2, (this.h - h) / 2, w, h); }
+    else { const w = iw * r; const h = ih * r; g.drawImage(img, (this.w - w) / 2, (this.h - h) / 2, w, h); }
     return c;
   }
 
@@ -200,13 +262,15 @@ export class Engine {
     const gl = this.gl;
     const order = renderOrder(patch, patch.output, this.ops);
     for (const id of extra) for (const x of renderOrder(patch, id, this.ops)) if (!order.includes(x)) order.push(x);
-    for (const id of [...this.targets.keys()]) if (!patch.nodes[id]) { this.freeTarget(this.targets.get(id)); this.targets.delete(id); this.sources.delete(id); this.errors.delete(id); }
+    for (const id of [...this.targets.keys()]) if (!patch.nodes[id]) { this.freeTarget(this.targets.get(id)); this.targets.delete(id); this.errors.delete(id); }
+    for (const id of [...this.sources.keys()]) if (!patch.nodes[id] || !this.ops[patch.nodes[id].op]?.source) this.dropSource(id);
     gl.bindVertexArray(this.vao);
     gl.viewport(0, 0, this.w, this.h);
     this.last = {};
     for (const id of order) {
       const node = patch.nodes[id];
       const def = this.ops[node.op];
+      if (node.bypass && def.inputs) continue; // shows its first input instead
       const p = this.programFor(node);
       const t = this.target(node);
       if (!p.prog) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.a.fbo); gl.clearColor(0.25, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); continue; }
@@ -226,8 +290,8 @@ export class Engine {
       }
       for (let i = 0; i < 4; i++) {
         let tex = null;
-        if (i === 3 && def.source) tex = this.sourceTex(node, vals);
-        else { const src = node.inputs[i]; tex = src && src !== id ? this.texOf(src) : null; }
+        if (i === 3 && def.source) { tex = this.sourceTex(node, vals); if (def.source !== 'camera' || !this.sources.get(id)?.error) this.errors.delete(id); if (this.sources.get(id)?.error) this.errors.set(id, `Camera: ${this.sources.get(id).error}`); }
+        else { const src = resolveBypass(patch, node.inputs[i]); tex = src && src !== id ? this.texOf(src) : null; }
         gl.activeTexture(gl.TEXTURE0 + i);
         gl.bindTexture(gl.TEXTURE_2D, tex ?? this.blank);
         gl.uniform1i(this.uni(p, `uIn${i}`), i);

@@ -1,5 +1,5 @@
 // Relighted editor: patch state, the shared API (the UI and AI agents use the same calls), the render
-// loop, the output window, the Reboxed link and the self-test.
+// loop, the output window, the Reboxed link, MIDI, updates and the self-test.
 import { h, toast } from './dom.js';
 import { OPS } from '../shared/ops.js';
 import * as P from '../shared/patch.js';
@@ -14,17 +14,20 @@ import { AudioIn } from './audio-in.js';
 
 const STRIP = ['pulse', 'beat', 'bar', 'level', 'drums', 'bass', 'other', 'vocals', 'lfo.sin4', 'mix.crossfader', 'ctl.jogabs.1', 'ctl.jogabs.2', 'audio.level'];
 const CFG_KEY = 'relighted.cfg';
+const UPDATE_EVERY = 30 * 60 * 1000;
 
 export class App {
   constructor(root) {
     this.ops = OPS;
     this.patch = P.sanitize(PRESETS[0], OPS);
-    this.selected = null;
+    this.selected = null;          // the node shown in the inspector
+    this.selection = new Set();    // every selected node (Ctrl/Shift + click, box)
     this.undoStack = []; this.redoStack = [];
     this.signals = new Signals();
-    this.cfg = { display: null, res: '1280x720', audioIn: '', ...JSON.parse(localStorage.getItem(CFG_KEY) || '{}') };
+    this.cfg = { display: null, res: '1280x720', audioIn: '', viewer: 'output', ...JSON.parse(localStorage.getItem(CFG_KEY) || '{}') };
     this.audioIn = new AudioIn();
     this.learning = null;
+    this.clip = null;
     this.api = this.makeApi();
     this.panels = new Panels(this);
     this.build(root);
@@ -38,50 +41,135 @@ export class App {
     this.engine.resolveAsset = (f) => `asset://local/${encodeURIComponent(f)}`;
     this.graph = new GraphView(this);
     this.inspector = new Inspector(this);
-    this.nameInput = h('input.pname', { type: 'text', value: this.patch.name, onchange: (e) => { this.patch.name = e.target.value.slice(0, 60) || 'Untitled'; this.changed('Rename'); } });
+    this.nameInput = h('input.pname', { type: 'text', value: this.patch.name, title: 'Patch name', onchange: (e) => { this.patch.name = e.target.value.slice(0, 60) || 'Untitled'; this.changed('Rename'); } });
     this.linkPill = h('span.pill', { title: 'Reboxed sends its decks, stems and controller here' }, h('i'), 'Reboxed');
+    this.midiPill = h('span.pill', { title: 'MIDI controllers plugged into this computer (they work without Reboxed too)' }, h('i'), 'MIDI');
     this.beatPill = h('span.pill.beat', { title: 'Beat' }, h('i'), '—');
-    this.licPill = h('span.pill.licence-pill', { hidden: true, onclick: () => this.panels.settings() });
-    this.outBtn = h('button.out-btn', { onclick: () => (this.outWin && !this.outWin.closed ? this.closeOutput() : this.openOutput(this.cfg.display, true)) }, '▶ Output');
+    this.fpsPill = h('span.pill.fps', { title: 'Frames per second · GPU time of the patch' }, '— fps');
+    this.licPill = h('span.pill.licence-pill', { hidden: true, onclick: () => this.panels.settings('licence') });
+    this.verBtn = h('button.ver', { title: 'Check for a new version', onclick: () => this.updateClick() }, 'v…');
+    this.outBtn = h('button.out-btn', { title: 'Show the output on a screen or projector (F11)', onclick: () => (this.outWin && !this.outWin.closed ? this.closeOutput() : this.openOutput(this.cfg.display, true)) }, '▶ Output');
     const top = h('div.top', {},
       h('div.wordmark', {}, h('img', { src: 'assets/logo.svg', alt: '' }), h('span', {}, 're', h('b', {}, 'light'), 'ed')),
       this.nameInput,
-      h('button', { onclick: () => this.panels.patches() }, 'Patches'),
+      h('button', { title: 'Starting patches, your patches, import / export', onclick: () => this.panels.patches() }, 'Patches'),
       h('button.icon', { title: 'Undo (Ctrl+Z)', onclick: () => this.undo() }, '↶'),
       h('button.icon', { title: 'Redo (Ctrl+Y)', onclick: () => this.redo() }, '↷'),
       h('span.sep'),
+      h('button', { title: 'Your own signals: sliders, LFOs, counters, triggers…', onclick: () => this.panels.signals() }, '∿ Signals'),
       h('button.ai', { onclick: () => this.panels.ai() }, '✦ Create with AI'),
       h('span.grow'),
-      this.licPill, this.beatPill, this.linkPill, h('span.sep'), this.outBtn,
+      this.licPill, this.fpsPill, this.beatPill, this.midiPill, this.linkPill, h('span.sep'), this.outBtn,
+      h('button.icon', { title: 'Shortcuts', onclick: () => this.panels.help() }, '?'),
+      this.verBtn,
       h('button', { onclick: () => this.panels.settings() }, 'Settings'));
+    // operators, with a search field
     const groups = {};
     for (const [id, d] of Object.entries(OPS)) (groups[d.group] ??= []).push([id, d]);
-    const palette = h('div.palette', {}, ...Object.entries(groups).map(([g, list]) => [h('h4', {}, g), ...list.map(([id, d]) => {
-      const b = h('button.op', { draggable: true, dataset: { group: d.group }, title: `${d.inputs} input(s)`, onclick: () => this.edit(() => { const at = this.graph.centre(); this.select(this.api.add_node({ op: id, x: at.x, y: at.y }).id); }, 'Add') }, d.label, d.inputs ? h('small', {}, '◂'.repeat(d.inputs)) : null);
-      b.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/relighted-op', id));
-      return b;
-    })]));
-    const side = h('div.side', {}, h('div.monitor', {}, this.monitorCanvas, h('span.tag', {}, 'OUTPUT')), this.inspector.el);
-    this.stripEls = STRIP.map((k) => {
-      const bar = h('i');
-      const el = h('div.sig', { draggable: true, title: `${signalCatalogue(4).find((x) => x.key === k)?.label ?? k} — drag onto a node` }, h('b', {}, k), h('div.bar', {}, bar));
-      el.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/relighted-signal', k));
-      return { k, bar };
+    this.opButtons = [];
+    const search = h('input.op-search', { type: 'text', placeholder: 'Find an operator…  (Tab)', oninput: (e) => this.filterOps(e.target.value),
+      onkeydown: (e) => { if (e.key === 'Enter') { const b = this.opButtons.find((x) => !x.el.hidden); if (b) b.el.click(); } if (e.key === 'Escape') { e.target.value = ''; this.filterOps(''); e.target.blur(); } } });
+    const lists = Object.entries(groups).map(([g, list]) => {
+      const head = h('h4', {}, g);
+      const items = list.map(([id, d]) => {
+        const b = h('button.op', { draggable: true, dataset: { group: d.group }, title: `${d.label} · ${d.inputs} input(s) — click to add, or drag onto the graph`, onclick: () => this.addOp(id) }, d.label, d.inputs ? h('small', {}, '◂'.repeat(d.inputs)) : null);
+        b.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/relighted-op', id));
+        this.opButtons.push({ el: b, id, text: `${id} ${d.label} ${d.group}`.toLowerCase(), head });
+        return b;
+      });
+      return [head, ...items];
     });
-    const strip = h('div.signals', {}, ...this.stripEls.map((s) => s.bar.parentElement.parentElement));
-    root.append(top, palette, this.graph.el, side, strip);
+    this.searchEl = search;
+    const palette = h('div.palette', {}, search, ...lists);
+    // monitor: the output, or the selected node (viewer)
+    this.viewCanvas = h('canvas.viewer', { width: 640, height: 360, hidden: this.cfg.viewer !== 'selected' });
+    this.viewCtx = this.viewCanvas.getContext('2d');
+    this.viewTag = h('button.tag', { title: 'Show the output or the selected node here', onclick: () => this.setCfg({ viewer: this.cfg.viewer === 'selected' ? 'output' : 'selected' }) }, 'OUTPUT');
+    const side = h('div.side', {}, h('div.monitor', {}, this.monitorCanvas, this.viewCanvas, this.viewTag), this.inspector.el);
+    this.strip = h('div.signals');
+    root.append(top, palette, this.graph.el, side, this.strip);
+    this.renderStrip();
     this.graph.render(); this.inspector.render();
+    this.applyViewer();
     window.addEventListener('keydown', (e) => this.key(e));
+    window.addEventListener('copy', (e) => { if (this.typing(e)) return; if (this.copySelection()) { e.clipboardData.setData('text/plain', JSON.stringify(this.clip)); e.preventDefault(); } });
+    window.addEventListener('cut', (e) => { if (this.typing(e)) return; if (this.copySelection()) { e.clipboardData.setData('text/plain', JSON.stringify(this.clip)); e.preventDefault(); this.deleteSelection('Cut'); } });
+    window.addEventListener('paste', (e) => { if (this.typing(e)) return; const t = e.clipboardData.getData('text/plain'); let clip = null; try { clip = JSON.parse(t); } catch { clip = this.clip; } if (clip?.relighted === 'nodes') { e.preventDefault(); this.paste(clip); } });
   }
 
-  key(e) {
-    if (e.target.closest('input, textarea, select')) return;
-    if (e.ctrlKey && e.key.toLowerCase() === 'z') { e.preventDefault(); this.undo(); }
-    else if (e.ctrlKey && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) { e.preventDefault(); this.redo(); }
-    else if ((e.key === 'Delete' || e.key === 'Backspace') && this.selected) this.edit(() => this.api.remove_node({ id: this.selected }), 'Delete');
-    else if (e.ctrlKey && e.key.toLowerCase() === 'd' && this.selected) { e.preventDefault(); this.duplicate(this.selected); }
-    else if (e.key === 'F11') this.openOutput(this.cfg.display, true);
+  /** The bottom strip: live signals (drag one onto a node), then your own, sliders movable live. */
+  renderStrip() {
+    const chip = (k, extra = null) => {
+      const bar = h('i');
+      const label = signalCatalogue(4, this.patch.signals).find((x) => x.key === k)?.label ?? k;
+      const el = h('div.sig', { draggable: true, title: `${label} — drag onto a node` }, h('b', {}, k), h('div.bar', {}, bar), extra);
+      el.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/relighted-signal', k));
+      return { k, bar, el };
+    };
+    const mine = (this.patch.signals ?? []).map((c) => {
+      const extra = c.kind === 'slider' ? h('input.mini', { type: 'range', min: 0, max: 1, step: 0.001, value: c.value, draggable: false,
+        onmousedown: (e) => e.stopPropagation(), oninput: (e) => { c.value = +e.target.value; this.changed('Slider', { keepPanel: true, quiet: true }); } }) : null;
+      const s = chip(`my.${c.name}`, extra); s.el.classList.add('mine'); return s;
+    });
+    this.stripEls = [...mine, ...STRIP.map((k) => chip(k))];
+    const add = h('button.sig-add', { title: 'Make your own signal', onclick: () => this.panels.signals() }, '+ ∿');
+    this.strip.replaceChildren(add, ...this.stripEls.map((s) => s.el));
   }
+
+  filterOps(q) {
+    const t = q.trim().toLowerCase();
+    const shown = new Set();
+    for (const b of this.opButtons) { b.el.hidden = !!t && !t.split(/\s+/).every((w) => b.text.includes(w)); if (!b.el.hidden) shown.add(b.head); }
+    for (const b of this.opButtons) b.head.hidden = !shown.has(b.head);
+  }
+
+  typing(e) { return !!e.target.closest?.('input, textarea, select, [contenteditable]'); }
+
+  key(e) {
+    if (this.typing(e) || document.querySelector('.overlay')) return;
+    const k = e.key.toLowerCase();
+    if (e.ctrlKey && k === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); }
+    else if (e.ctrlKey && k === 'y') { e.preventDefault(); this.redo(); }
+    else if (e.ctrlKey && k === 'a') { e.preventDefault(); this.setSelection(Object.keys(this.patch.nodes)); }
+    else if (e.ctrlKey && k === 'd') { e.preventDefault(); this.duplicate(); }
+    else if (e.ctrlKey && k === 's') { e.preventDefault(); this.panels.patches(); }
+    else if (e.key === 'Delete' || e.key === 'Backspace') this.deleteSelection();
+    else if (e.key === 'Tab') { e.preventDefault(); const m = this.graph.mouse; const r = this.graph.el.getBoundingClientRect(); this.quickAdd(m?.x ?? r.left + r.width / 2, m?.y ?? r.top + r.height / 2); }
+    else if (k === 'b' && !e.ctrlKey) this.toggleBypass();
+    else if (k === 'f' && !e.ctrlKey) this.graph.frame(this.selection.size ? [...this.selection] : null);
+    else if (e.key === 'Home') this.graph.frame();
+    else if (k === 'v' && !e.ctrlKey) this.setCfg({ viewer: this.cfg.viewer === 'selected' ? 'output' : 'selected' });
+    else if (e.key === 'Escape') this.setSelection([]);
+    else if (e.key === 'F11') this.openOutput(this.cfg.display, true);
+    else if (e.key === '?' || e.key === 'F1') this.panels.help();
+  }
+
+  // ------------------------------------------------------------------ selection
+  select(id) {
+    this.selection = new Set(id ? [id] : []);
+    if (this.selected !== id) { this.selected = id; this.inspector.openBind = null; }
+    this.graph.render(); this.inspector.render();
+  }
+
+  /** Ctrl/Shift + click: add or take out of the selection. */
+  toggleSelect(id) {
+    if (this.selection.has(id)) this.selection.delete(id); else this.selection.add(id);
+    this.selected = this.selection.has(id) ? id : [...this.selection].at(-1) ?? null;
+    this.inspector.openBind = null;
+    this.graph.render(); this.inspector.render();
+  }
+
+  setSelection(ids) {
+    this.selection = new Set(ids.filter((id) => this.patch.nodes[id]));
+    const keep = this.selection.has(this.selected) ? this.selected : [...this.selection].at(-1) ?? null;
+    if (keep !== this.selected) { this.selected = keep; this.inspector.openBind = null; this.inspector.render(); }
+    this.graph.render();
+  }
+
+  /** Click on a node already in the selection: it goes to the inspector, the selection stays. */
+  focusNode(id) { if (this.selected !== id) { this.selected = id; this.inspector.openBind = null; this.inspector.render(); this.graph.render(); } }
+
+  selectedIds() { return [...this.selection].filter((id) => this.patch.nodes[id]); }
 
   // ------------------------------------------------------------------ edits
   snapshot() { return JSON.stringify(this.patch); }
@@ -104,39 +192,87 @@ export class App {
     this.lightUndo = null;
   }
 
-  changed(_label, { keepPanel = false } = {}) {
-    this.graph.render();
-    if (!keepPanel) this.inspector.render();
-    if (this.nameInput.value !== this.patch.name && document.activeElement !== this.nameInput) this.nameInput.value = this.patch.name;
+  changed(_label, { keepPanel = false, quiet = false } = {}) {
+    this.signals.custom = this.patch.signals ?? [];
+    if (!quiet) {
+      this.graph.render();
+      if (this.frameNext) { this.frameNext = false; requestAnimationFrame(() => this.graph.frame()); }
+      if (!keepPanel) this.inspector.render();
+      if (this.nameInput.value !== this.patch.name && document.activeElement !== this.nameInput) this.nameInput.value = this.patch.name;
+      const sigKey = JSON.stringify((this.patch.signals ?? []).map((s) => [s.name, s.kind]));
+      if (sigKey !== this.stripKey) { this.stripKey = sigKey; this.renderStrip(); }
+    }
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => window.rl.patch.current(this.patch), 800);
   }
 
   undo() { const s = this.undoStack.pop(); if (!s) return; this.redoStack.push(this.snapshot()); this.patch = JSON.parse(s); this.fixSelection(); this.changed('Undo'); }
   redo() { const s = this.redoStack.pop(); if (!s) return; this.undoStack.push(this.snapshot()); this.patch = JSON.parse(s); this.fixSelection(); this.changed('Redo'); }
-  fixSelection() { if (this.selected && !this.patch.nodes[this.selected]) this.selected = null; }
+  fixSelection() {
+    this.selection = new Set(this.selectedIds());
+    if (this.selected && !this.patch.nodes[this.selected]) this.selected = null;
+  }
 
-  select(id) { if (this.selected === id) return; this.selected = id; this.inspector.openBind = null; this.graph.render(); this.inspector.render(); }
+  /** Add an operator: at the centre, wired after the selected node when it takes an input. */
+  addOp(op, at = null) {
+    const from = this.selected && this.patch.nodes[this.selected] && this.patch.nodes[this.selected].op !== 'output' ? this.selected : null;
+    const id = this.edit(() => {
+      const src = from ? this.patch.nodes[from] : null;
+      const pos = at ?? (src ? { x: src.x + 240, y: src.y } : this.graph.centre());
+      const n = this.api.add_node({ op, x: pos.x, y: pos.y });
+      if (src && OPS[op].inputs && OPS[op].group !== 'Make') this.api.connect({ from, to: n.id, slot: 0 });
+      return n.id;
+    }, 'Add');
+    if (id) this.select(id);
+    return id;
+  }
 
-  duplicate(id) {
-    const n = this.patch.nodes[id]; if (!n) return;
-    this.edit(() => {
-      const c = this.api.add_node({ op: n.op, x: n.x + 30, y: n.y + 30, params: n.params, code: n.code });
-      const m = this.patch.nodes[c.id];
-      m.inputs = [...n.inputs]; m.binds = structuredClone(n.binds);
-      this.select(c.id);
-    }, 'Duplicate');
+  /** Tab / double-click: type to find an operator, Enter adds it where the mouse is. */
+  quickAdd(cx, cy) { this.panels.quickAdd(cx, cy, (op) => this.addOp(op, (() => { const w = this.graph.toWorld(cx, cy); return { x: w.x - 98, y: w.y - 30 }; })())); }
+
+  deleteSelection(label = 'Delete') {
+    const ids = this.selectedIds(); if (!ids.length) return;
+    this.edit(() => { for (const id of ids) this.api.remove_node({ id }); }, label);
+    this.setSelection([]); this.selected = null; this.inspector.render();
+  }
+
+  copySelection() {
+    const ids = this.selectedIds(); if (!ids.length) return false;
+    this.clip = P.copyNodes(this.patch, ids);
+    navigator.clipboard?.writeText(JSON.stringify(this.clip)).catch(() => {});
+    return true;
+  }
+
+  paste(clip = this.clip, dx = 40, dy = 40) {
+    if (!clip) return [];
+    const made = this.edit(() => P.pasteNodes(this.patch, OPS, clip, dx, dy), 'Paste') ?? [];
+    if (made.length) { this.setSelection(made); this.focusNode(made.at(-1)); }
+    return made;
+  }
+
+  /** Ctrl+D: the selected nodes again, with their links between them. */
+  duplicate(id = null) {
+    const ids = id ? [id] : this.selectedIds(); if (!ids.length) return;
+    this.paste(P.copyNodes(this.patch, ids), 30, 30);
+  }
+
+  /** B: a bypassed node lets its first input through unchanged. */
+  toggleBypass(ids = this.selectedIds()) {
+    const list = ids.filter((id) => this.patch.nodes[id] && OPS[this.patch.nodes[id].op].inputs && this.patch.nodes[id].op !== 'output');
+    if (!list.length) return;
+    const on = !list.every((id) => this.patch.nodes[id].bypass);
+    this.edit(() => { for (const id of list) this.api.set_bypass({ id, on }); }, on ? 'Bypass' : 'Bypass off');
   }
 
   // ------------------------------------------------------------------ API (UI + AI agents)
   makeApi() {
     const app = this;
     const node = (id) => { const n = app.patch.nodes[id]; if (!n) throw new Error(`No node "${id}"`); return n; };
-    const brief = (n) => ({ id: n.id, op: n.op, label: n.label, x: n.x, y: n.y, params: n.params, inputs: n.inputs, binds: n.binds, ...(n.code ? { code: n.code } : {}), ...(app.engine?.errors.get(n.id) ? { error: app.engine.errors.get(n.id) } : {}) });
+    const brief = (n) => ({ id: n.id, op: n.op, label: n.label, x: n.x, y: n.y, params: n.params, inputs: n.inputs, binds: n.binds, ...(n.bypass ? { bypass: true } : {}), ...(n.code ? { code: n.code } : {}), ...(app.engine?.errors.get(n.id) ? { error: app.engine.errors.get(n.id) } : {}) });
     return {
-      get_patch: () => ({ name: app.patch.name, output: app.patch.output, nodes: Object.values(app.patch.nodes).map(brief), reboxed: app.signals.linked(performance.now() / 1000) }),
+      get_patch: () => ({ name: app.patch.name, output: app.patch.output, nodes: Object.values(app.patch.nodes).map(brief), signals: app.patch.signals ?? [], reboxed: app.signals.linked(performance.now() / 1000) }),
       list_operators: () => ({ operators: Object.fromEntries(Object.entries(OPS).map(([id, d]) => [id, { label: d.label, group: d.group, inputs: d.inputs, params: d.params }])), shaderContract: SHADER_CONTRACT }),
-      list_signals: () => ({ signals: signalCatalogue(4).map((s) => ({ ...s, value: +app.signals.get(s.key).toFixed(3) })), controllerSeen: [...app.signals.seenCtl] }),
+      list_signals: () => ({ signals: signalCatalogue(4, app.patch.signals).map((s) => ({ ...s, value: +app.signals.get(s.key).toFixed(3) })), controllerSeen: [...app.signals.seenCtl], kinds: P.SIGNAL_KINDS }),
       add_node: ({ op, id, x, y, params, code }) => {
         const at = x === undefined ? app.freeSpot() : { x, y: y ?? 0 };
         if (code !== undefined && OPS[op]?.custom) { const err = app.engine.check(op, String(code)); if (err) throw new Error(`Shader does not compile:\n${err}`); }
@@ -145,8 +281,11 @@ export class App {
       set_params: ({ id, params }) => { const out = {}; for (const [k, v] of Object.entries(params ?? {})) out[k] = P.setParam(app.patch, OPS, id, k, v); return out; },
       connect: ({ from, to, slot = 0 }) => { P.connect(app.patch, from, to, slot, OPS); if (!app.patch.output && node(to).op === 'output') app.patch.output = to; return `${from} → ${to}[${slot}]`; },
       disconnect: ({ to, slot = 0 }) => { P.disconnect(app.patch, to, slot); return 'ok'; },
-      remove_node: ({ id }) => { if (!P.removeNode(app.patch, id)) throw new Error(`No node "${id}"`); if (app.selected === id) app.selected = null; return 'removed'; },
+      remove_node: ({ id }) => { if (!P.removeNode(app.patch, id)) throw new Error(`No node "${id}"`); app.selection.delete(id); if (app.selected === id) app.selected = null; return 'removed'; },
       bind: ({ id, param, src, amount, offset, smooth, curve }) => P.bind(app.patch, OPS, id, param, src ? { src, amount, offset, smooth, curve } : null),
+      set_bypass: ({ id, on = true }) => { const n = node(id); if (!OPS[n.op].inputs || n.op === 'output') throw new Error(`"${id}" has no input to let through`); if (on) n.bypass = true; else delete n.bypass; return { id, bypass: !!n.bypass }; },
+      set_signal: (s) => P.setSignal(app.patch, s),
+      remove_signal: ({ name }) => { if (!P.removeSignal(app.patch, name)) throw new Error(`No signal "${name}"`); return 'removed'; },
       write_shader: ({ id, code, x, y }) => {
         const err = app.engine.check('shader', String(code ?? ''));
         if (err) throw new Error(`Shader does not compile (nothing changed):\n${err}`);
@@ -155,13 +294,14 @@ export class App {
         return brief(P.addNode(app.patch, OPS, 'shader', { id, x: at.x, y: at.y, code: String(code) }));
       },
       set_output: ({ id }) => { node(id); app.patch.output = id; return `output: ${id}`; },
-      new_patch: ({ patch }) => { app.patch = P.sanitize(patch, OPS); app.selected = null; if (!app.patch.output) throw new Error('The new patch has no output node'); return { name: app.patch.name, nodes: Object.keys(app.patch.nodes).length }; },
+      new_patch: ({ patch }) => { app.patch = P.sanitize(patch, OPS); app.selected = null; app.selection = new Set(); app.frameNext = true; if (!app.patch.output) throw new Error('The new patch has no output node'); return { name: app.patch.name, nodes: Object.keys(app.patch.nodes).length }; },
       screenshot: ({ id } = {}) => {
         const nid = id ?? app.patch.output;
         if (!nid || !app.patch.nodes[nid]) throw new Error('No such node');
         app.engine.render(app.patch, app.signals, performance.now() / 1000, [nid]);
-        const png = app.engine.snapshot(nid);
-        app.engine.present(app.patch.output);
+        const shown = app.engine.shown(app.patch, nid) ?? nid;
+        const png = app.engine.snapshot(shown);
+        app.engine.present(app.engine.shown(app.patch, app.patch.output));
         return { id: nid, png, width: Math.min(640, app.engine.w), height: Math.round(Math.min(640, app.engine.w) * app.engine.h / app.engine.w) };
       },
       list_assets: () => window.rl.assets.list(),
@@ -194,7 +334,7 @@ export class App {
     } catch (err) { window.rl.rpcReply({ id, error: String(err.message ?? err) }); }
   }
 
-  // ------------------------------------------------------------------ output window
+  // ------------------------------------------------------------------ output window + viewer
   openOutput(display, full) {
     if (!this.outWin || this.outWin.closed) {
       this.outWin = window.open('output.html', 'relighted-output');
@@ -208,6 +348,13 @@ export class App {
 
   closeOutput() { this.outWin?.close(); this.outWin = null; this.outBtn.classList.remove('live'); this.outBtn.textContent = '▶ Output'; }
 
+  applyViewer() {
+    const sel = this.cfg.viewer === 'selected';
+    this.viewCanvas.hidden = !sel;
+    this.viewTag.textContent = sel ? `VIEWER · ${this.selected ?? 'none'}` : 'OUTPUT';
+    this.viewTag.classList.toggle('on', sel);
+  }
+
   setCfg(c) {
     const resChanged = c.res && c.res !== this.cfg.res;
     const audioChanged = c.audioIn !== undefined && c.audioIn !== this.cfg.audioIn;
@@ -215,31 +362,78 @@ export class App {
     localStorage.setItem(CFG_KEY, JSON.stringify(this.cfg));
     if (resChanged) { const [w, hh] = this.cfg.res.split('x').map(Number); this.engine.resize(w, hh); }
     if (audioChanged) this.audioIn.start(this.cfg.audioIn).catch((err) => toast(`Sound input: ${err.message}`, { bad: true }));
-    if (this.outWin && !this.outWin.closed) window.rl.placeOutput({ display: this.cfg.display, full: true });
+    if (c.display !== undefined && this.outWin && !this.outWin.closed) window.rl.placeOutput({ display: this.cfg.display, full: true });
+    if (c.viewer) this.applyViewer();
   }
 
-  /** A newer Relighted on GitHub: a button in the top bar downloads and installs it (Relighted restarts). */
-  async checkUpdate() {
-    const u = await window.rl.update.check().catch(() => null);
+  // ------------------------------------------------------------------ updates
+  /** Ask GitHub for a newer Relighted. `manual`: say the result even when there is nothing new. */
+  async checkUpdate(manual = false) {
+    this.verBtn.disabled = true;
+    const u = await window.rl.update.check().catch((err) => ({ error: err.message }));
+    this.verBtn.disabled = false;
+    this.update = u;
+    this.paintVersion();
+    if (manual) {
+      if (u?.error) toast(`Could not check: ${u.error}`, { bad: true });
+      else if (u?.dev) toast('Run from the source: updates come with the installed app');
+      else if (!u?.newer) toast(`Relighted ${u?.current ?? ''} is the latest version`);
+    } else if (u?.newer) toast(`Relighted ${u.latest} is out — UPDATE in the top bar`, { ms: 8000 });
+    return u;
+  }
+
+  paintVersion() {
+    const u = this.update;
+    const v = u?.current ?? this.version ?? '';
+    this.verBtn.classList.toggle('primary', !!u?.newer);
+    this.verBtn.textContent = u?.newer ? `⤓ Update ${u.latest}` : `v${v}`;
+    this.verBtn.title = u?.newer ? `Relighted ${u.latest} is out: download and install it (Relighted restarts)` : 'Check for a new version';
+  }
+
+  async updateClick() {
+    const u = this.update?.newer ? this.update : await this.checkUpdate(true);
     if (!u?.newer) return;
-    const btn = h('button.primary', { title: 'Download and install; Relighted restarts', onclick: async () => {
-      btn.disabled = true; btn.textContent = 'Downloading…';
-      try { const file = await window.rl.update.download(u.asset); btn.textContent = 'Installing…'; await window.rl.update.install(file); }
-      catch (err) { btn.disabled = false; btn.textContent = `Update ${u.latest}`; toast(err.message, { bad: true }); }
-    } }, `Update ${u.latest}`);
-    this.licPill.before(btn);
+    this.verBtn.disabled = true; this.verBtn.textContent = 'Downloading…';
+    try {
+      const file = await window.rl.update.download(u.asset);
+      this.verBtn.textContent = 'Installing…';
+      await window.rl.update.install(file);
+    } catch (err) { this.verBtn.disabled = false; this.paintVersion(); toast(`Update: ${err.message}`, { bad: true }); }
   }
 
+  // ------------------------------------------------------------------ licence
   async refreshLicence() { this.applyLicence(await window.rl.license.status()); }
 
   /** Like Reboxed: without a valid licence the output goes black and a window asks for a key. */
   applyLicence(s) {
-    const show = s.mode !== 'licensed' && s.mode !== 'dev';
+    this.licence = s;
+    const show = s.mode === 'beta' || s.mode === 'trial' || s.mode === 'expired';
     this.licPill.hidden = !show;
-    this.licPill.textContent = s.mode === 'beta' ? `Free beta · ${s.daysLeft} d` : s.mode === 'trial' ? `Trial · ${s.daysLeft} d` : 'Licence needed';
+    this.licPill.textContent = s.mode === 'beta' ? `Free beta · ${s.daysLeft} d` : s.mode === 'trial' ? `Trial · ${s.daysLeft} d` : s.mode === 'expired' ? 'Licence needed' : '';
     this.expired = s.mode === 'expired';
     if (this.expired && !this.gate) this.gate = this.panels.gate(s, () => { this.gate = null; });
     else if (!this.expired && this.gate) { this.gate.close(); this.gate = null; }
+  }
+
+  // ------------------------------------------------------------------ MIDI (controllers on this computer)
+  async startMidi() {
+    if (!navigator.requestMIDIAccess) return;
+    try {
+      const access = await navigator.requestMIDIAccess({ sysex: false });
+      const hook = () => {
+        const ins = [...access.inputs.values()];
+        for (const i of ins) i.onmidimessage = (m) => this.onMidi(m.data);
+        this.midiPill.classList.toggle('ok', ins.length > 0);
+        this.midiPill.lastChild.textContent = ins.length ? `MIDI ${ins.length}` : 'MIDI';
+        this.midiPill.title = ins.length ? `MIDI in: ${ins.map((i) => i.name).join(', ')}` : 'No MIDI controller plugged in';
+      };
+      access.onstatechange = hook; hook();
+    } catch { this.midiPill.title = 'MIDI is not available'; }
+  }
+
+  onMidi(data) {
+    const key = this.signals.takeMidi(data);
+    if (key && this.learning && (data[0] & 0xf0) !== 0x80 && !((data[0] & 0xf0) === 0x90 && data[2] === 0)) this.learning(key);
   }
 
   // ------------------------------------------------------------------ live
@@ -258,27 +452,43 @@ export class App {
     window.rl.link.state().then(linkState);
     window.rl.onRpc((m) => this.rpc(m));
     window.rl.onOutputClosed(() => this.closeOutput());
+    window.rl.info().then((i) => { this.version = i.version; this.paintVersion(); });
     if (this.cfg.audioIn) this.audioIn.start(this.cfg.audioIn).catch(() => {});
+    this.startMidi();
+    this.signals.custom = this.patch.signals ?? [];
     this.refreshLicence();
     this.checkUpdate();
+    setInterval(() => { if (!this.update?.newer) this.checkUpdate(); }, UPDATE_EVERY);
     let last = performance.now() / 1000;
-    let frames = 0;
+    let frames = 0; let fpsT = last; let fpsN = 0; let gpuMs = 0;
     const loop = () => {
       const now = performance.now() / 1000; const dt = now - last; last = now;
       const a = this.audioIn.read(dt); if (a) this.signals.takeAudio(a);
       this.signals.tick(now);
       try {
-        this.engine.render(this.patch, this.signals, now, Object.keys(this.patch.nodes));
-        if (frames % 2 === 0) this.graph.previews(this.engine);
-        this.engine.present(this.expired ? null : this.patch.output);
+        const t0 = performance.now();
+        // only what is seen: the output chain, the cards refreshed this frame, the viewer
+        const previews = frames % 2 === 0 ? this.graph.nextPreviews(4) : [];
+        const viewer = this.cfg.viewer === 'selected' && this.selected ? [this.selected] : [];
+        this.engine.render(this.patch, this.signals, now, [...previews, ...viewer]);
+        if (previews.length) this.graph.previews(this.engine, previews);
+        if (viewer.length) {
+          const shown = this.engine.shown(this.patch, viewer[0]);
+          if (shown && this.engine.texOf(shown)) this.engine.preview(shown, this.viewCtx);
+        }
+        this.engine.present(this.expired ? null : this.engine.shown(this.patch, this.patch.output));
+        gpuMs = gpuMs * 0.9 + (performance.now() - t0) * 0.1;
       } catch (err) { console.error(err); }
+      fpsN++;
+      if (now - fpsT >= 1) { this.fps = fpsN / (now - fpsT); fpsT = now; fpsN = 0; this.fpsPill.textContent = `${Math.round(this.fps)} fps · ${gpuMs.toFixed(1)} ms`; this.fpsPill.classList.toggle('slow', this.fps < 45); }
       if (frames % 3 === 0) {
         this.inspector.tick();
         for (const s of this.stripEls) s.bar.style.width = `${Math.max(0, Math.min(1, Math.abs(this.signals.get(s.k)))) * 100}%`;
-        this.beatPill.firstChild.style.background = `rgba(255,176,46,${0.15 + 0.85 * this.signals.get('pulse')})`;
+        this.beatPill.firstChild.style.background = `rgba(242,155,38,${0.15 + 0.85 * this.signals.get('pulse')})`;
         const bpm = this.signals.get('bpm') * 200;
         this.beatPill.lastChild.textContent = this.signals.linked(now) ? `${bpm.toFixed(1)} BPM` : '—';
         if (frames % 30 === 0) for (const [id, c] of this.graph.cards) c.el.classList.toggle('err', this.engine.errors.has(id));
+        if (this.cfg.viewer === 'selected') this.viewTag.textContent = `VIEWER · ${this.selected ?? 'none'}`;
       }
       frames++; this.frames = frames;
       requestAnimationFrame(loop);
@@ -289,6 +499,7 @@ export class App {
   async restore() {
     const saved = await window.rl.patch.current().catch(() => null);
     if (saved?.nodes) { this.patch = P.sanitize(saved, OPS); this.changed('Restore'); }
+    requestAnimationFrame(() => this.graph.frame());
   }
 }
 
@@ -308,13 +519,24 @@ async function smoke(app) {
     // generators make an image, effects change it
     const dark = [];
     for (const [id, d] of Object.entries(OPS)) {
-      if (d.inputs || d.source === 'image' || id === 'output') continue;
+      if (d.inputs || d.source === 'image' || d.source === 'video' || d.source === 'camera' || id === 'output') continue;
       const p = P.emptyPatch('t'); P.addNode(p, OPS, id, { id: 'g' });
       app.engine.render(p, app.signals, 1.3, ['g']);
       const m = app.engine.read('g').mean;
       if (m[0] + m[1] + m[2] < 1) dark.push(id);
     }
     step('every generator draws something', !dark.length, dark.length ? `black: ${dark.join(', ')}` : 'ok');
+    // every effect keeps a picture alive (none goes black or crashes on a plasma)
+    const deadFx = [];
+    for (const [id, d] of Object.entries(OPS)) {
+      if (!d.inputs || d.group === 'Make' || id === 'output' || id === 'freeze') continue;
+      const p = P.emptyPatch('t'); P.addNode(p, OPS, 'plasma', { id: 'src' }); P.addNode(p, OPS, id, { id: 'fx' });
+      for (let i = 0; i < d.inputs; i++) P.connect(p, 'src', 'fx', i, OPS);
+      app.engine.render(p, app.signals, 1.7, ['fx']);
+      const m = app.engine.read('fx').mean;
+      if (m[0] + m[1] + m[2] < 2) deadFx.push(id);
+    }
+    step('every effect shows something from a plasma', !deadFx.length, deadFx.length ? `black: ${deadFx.join(', ')}` : 'ok');
     // presets load and render a visible picture
     const pres = [];
     for (const pr of PRESETS) {
@@ -336,33 +558,78 @@ async function smoke(app) {
     app.engine.render(p, sig, 0, ['c']); const lit = app.engine.read('c').mean[0];
     sig.tick(0.4); app.engine.render(p, sig, 0, ['c']); const dim = app.engine.read('c').mean[0];
     step('a knob linked to the beat flashes on the beat and fades', lit > 150 && dim < lit * 0.5, `on the beat ${lit.toFixed(0)} · later ${dim.toFixed(0)}`);
+    // bypass lets the input through; freeze holds the picture
+    P.setParam(p, OPS, 'c', 'bright', 0); p.nodes.c.binds = {};
+    p.nodes.c.bypass = true;
+    app.engine.render(p, sig, 0, ['c']);
+    const through = app.engine.read(app.engine.shown(p, 'c')).mean[0];
+    step('bypass: a bypassed node lets its input through', through > 200, `${through.toFixed(0)} (the black node is skipped)`);
     // Reboxed link (main runs a stand-in Reboxed for the smoke)
     for (let i = 0; i < 60 && !app.signals.linked(performance.now() / 1000); i++) await wait(100);
     await wait(300);
     const fader = app.signals.get('ctl.ChannelFader.1');
     step('Reboxed link: decks, stems and controller arrive', app.signals.linked(performance.now() / 1000) && Math.abs(fader - 0.7) < 1e-6 && app.signals.get('drums') > 0.5 && app.signals.get('bpm') * 200 > 127,
       `linked ${app.signals.linked(performance.now() / 1000)} · fader ${fader} · drums ${app.signals.get('drums').toFixed(2)} · bpm ${(app.signals.get('bpm') * 200).toFixed(1)}`);
-    // the editor: add, connect, undo through the UI path
+    // MIDI straight from a controller: a CC becomes a signal, Learn picks it
+    let learnt = null; app.learning = (k) => { learnt = k; app.learning = null; };
+    app.onMidi([0xb0, 21, 127]); app.onMidi([0x91, 36, 100]);
+    step('MIDI in: a knob and a pad become signals, Learn picks the control', app.signals.get('midi.cc.1.21') === 1 && app.signals.get('midi.note.2.36') > 0.7 && learnt === 'midi.cc.1.21', `cc ${app.signals.get('midi.cc.1.21')} · note ${app.signals.get('midi.note.2.36').toFixed(2)} · learnt ${learnt}`);
+    // your own signals: a slider, a counter on the beat, a math of two
+    app.edit(() => { app.api.set_signal({ name: 'smk', kind: 'slider', value: 0.25 }); app.api.set_signal({ name: 'steps', kind: 'counter', beats: 1, steps: 4 }); app.api.set_signal({ name: 'both', kind: 'math', a: 'my.smk', b: 'my.smk', op: 'add' }); }, 'Signals');
+    app.signals.tick(performance.now() / 1000 + 0.01);
+    const chips = [...app.strip.querySelectorAll('.sig.mine b')].map((b) => b.textContent);
+    step('your own signals: slider, step counter, math; shown in the strip', Math.abs(app.signals.get('my.smk') - 0.25) < 1e-9 && Math.abs(app.signals.get('my.both') - 0.5) < 1e-9 && chips.includes('my.steps') && !!app.strip.querySelector('.sig.mine input'),
+      `slider ${app.signals.get('my.smk')} · math ${app.signals.get('my.both')} · counter ${app.signals.get('my.steps').toFixed(2)} · strip ${chips.join(',')}`);
+    app.undo();
+    // the editor: add, connect, select several, copy / paste, bypass, undo
     const n0 = Object.keys(app.patch.nodes).length;
     app.edit(() => app.api.add_node({ op: 'blur', id: 'smokeblur' }), 'Add');
     app.edit(() => app.api.connect({ from: Object.keys(app.patch.nodes)[0], to: 'smokeblur' }), 'Link');
     const added = !!app.graph.cards.get('smokeblur') && app.graph.svg.querySelectorAll('path').length > 0;
-    app.undo(); app.undo();
-    step('editor: add + link + undo', added && Object.keys(app.patch.nodes).length === n0, `cards ${app.graph.cards.size} · wires ${app.graph.svg.querySelectorAll('path').length}`);
+    app.setSelection(['smokeblur']);
+    app.copySelection(); const pasted = app.paste();
+    app.toggleBypass(['smokeblur']);
+    const byp = app.patch.nodes.smokeblur?.bypass === true && app.graph.cards.get('smokeblur').el.classList.contains('bypass');
+    app.undo(); app.undo(); app.undo(); app.undo();
+    step('editor: add, link, copy / paste, bypass, undo', added && pasted.length === 1 && byp && Object.keys(app.patch.nodes).length === n0, `cards ${app.graph.cards.size} · pasted ${pasted.join(',')} · bypass ${byp} · back to ${Object.keys(app.patch.nodes).length}/${n0}`);
+    // quick add (Tab): finds an operator by name and adds it after the selected node
+    const first = Object.values(app.patch.nodes).find((n) => n.op !== 'output').id;
+    app.select(first);
+    app.quickAdd(400, 300);
+    const qa = document.querySelector('.quick-add input');
+    qa.value = 'kaleid'; qa.dispatchEvent(new Event('input'));
+    qa.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    const k = app.patch.nodes[app.selected];
+    step('Tab: find "kaleid", Enter adds it wired after the selected node', k?.op === 'kaleido' && k.inputs[0] === first && !document.querySelector('.quick-add'), `${k?.op} ← ${k?.inputs?.[0]}`);
+    app.undo();
     // a shader that does not compile is refused, a good one is added
     let refused = false;
     try { app.api.write_shader({ code: 'vec4 fx(vec2 uv) { return oops; }' }); } catch { refused = true; }
     const good = app.api.write_shader({ id: 'smokesh', code: OPS.shader.template });
     app.api.remove_node({ id: 'smokesh' });
     step('custom shaders: errors refused, good code added', refused && good.id === 'smokesh');
-    step('frames drawn', app.frames > 20, `${app.frames}`);
-    // no licence after the beta: the output goes black and a window asks for a key (Relighted or pack)
+    step('frames drawn', app.frames > 20, `${app.frames} · ${Math.round(app.fps ?? 0)} fps`);
+    // licence: a licensed copy shows no pill; without one, output off and a window with both offers
+    app.applyLicence({ mode: 'licensed', product: {} });
+    const pillGone = app.licPill.hidden && getComputedStyle(app.licPill).display === 'none';
     app.applyLicence({ mode: 'expired', reason: 'betaOver', product: { price: '5 €', packPrice: '9 €', buyUrl: 'https://example.com/a', packUrl: 'https://example.com/p' } });
     const gate = document.querySelector('.licence-gate');
     const offers = [...(gate?.querySelectorAll('.offer') ?? [])].map((x) => x.textContent);
     const off = app.expired;
     app.applyLicence({ mode: 'beta', daysLeft: 9, product: {} });
-    step('no licence: output off and a window with the 5 € and 9 € pack offers', !!gate && app.gate === null && !document.querySelector('.licence-gate') && offers.length === 2 && offers.some((o) => o.includes('9 €')) && off, offers.join(' | '));
+    step('licence: no pill once licensed; without one, output off and the 5 € / 9 € offers', pillGone && !!gate && app.gate === null && !document.querySelector('.licence-gate') && offers.length === 2 && offers.some((o) => o.includes('9 €')) && off, `licensed pill hidden ${pillGone} · ${offers.join(' | ')}`);
+    // a video loop plays into a texture (only where a test loop sits in the smoke assets)
+    if ((await window.rl.assets.list()).includes('smoke-loop.webm')) {
+      app.edit(() => app.api.add_node({ op: 'video', id: 'vid', params: { file: 'smoke-loop.webm', fit: 'stretch' } }), 'Video');
+      let m = [0, 0, 0];
+      for (let i = 0; i < 40 && m[0] < 100; i++) { await wait(100); app.engine.render(app.patch, app.signals, i * 0.05, ['vid']); m = app.engine.read('vid').mean; }
+      const v = app.engine.sources.get('vid')?.video;
+      const vinfo = v ? `ready ${v.readyState} · ${v.videoWidth}x${v.videoHeight} · t ${v.currentTime.toFixed(2)} · err ${v.error?.code ?? '-'} ${v.error?.message ?? ''} · src ${v.currentSrc}` : 'no video element';
+      app.undo();
+      step('video: a loop from the library plays in a node', m[0] > 100, `mean ${m.map((x) => x.toFixed(0)).join(',')} · ${vinfo}`);
+    }
+    // the version button: always there, checks on click
+    step('version / update button in the top bar', /^v\d/.test(app.verBtn.textContent) && !app.verBtn.hidden, app.verBtn.textContent);
   } catch (err) { step('smoke crashed', false, err.stack ?? err); }
   window.rl.smokeDone({ steps });
 }
@@ -372,4 +639,5 @@ window.relighted = app;
 const smokeMode = new URLSearchParams(location.search).has('smoke');
 if (!smokeMode) await app.restore();
 app.start();
+if (smokeMode) requestAnimationFrame(() => app.graph.frame());
 if (smokeMode) setTimeout(() => smoke(app), 500);

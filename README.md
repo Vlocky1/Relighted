@@ -4,6 +4,10 @@ Visuals that move with your DJ set. A node-based VJ app for Windows, linked to R
 
 - **Patch editor**: GPU image nodes (generators, effects, mixes, custom GLSL) wired together, one output on any screen.
 - **Reacts to the set**: every number knob can follow a signal — Reboxed decks (beat, bar, BPM, level), stems (drums, bass, other, vocals), the controller (jog, faders, pads, brakes), the mixer, a sound card input, beat-synced LFOs. Learn mode: move a control to link it.
+- **53 operators**: generators (noise, plasma, shapes, tunnel, stars, waves, cells, sparks, text, image, video loop, webcam…), effects (feedback, blur, kaleido, warp, glitch, bloom, polar, ripple, halftone, retro, scroll, freeze, threshold, key…) and mixes (mix, mask, displace, composite, switcher).
+- **Editor**: Tab / double-click quick add, operator search, multi-select, copy / paste, bypass (B), frame all (Home), viewer for the selected node (V), FPS meter.
+- **Your own signals** (`my.<name>`): sliders, beat-synced LFOs, random on the beat, step counters, followers, triggers, toggles, math of two signals. MIDI controllers plugged into the computer work directly (`midi.cc.*`, `midi.note.*`).
+- **Updates**: the version button in the top bar checks, downloads and installs a new version.
 - **AI**: Gemini (your own key) writes shaders, whole patches and images. Claude Code can drive Relighted through the bundled MCP server.
 
 ## Run

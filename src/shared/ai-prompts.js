@@ -12,7 +12,7 @@ export function catalogueText(ops = OPS) {
   return Object.entries(ops).map(([id, d]) => `${id} (${d.inputs} in): ${(d.params ?? []).map((p) => (p.type === 'choice' ? `${p.id}=${p.options.join('|')}` : p.type === 'color' ? `${p.id}=[r,g,b]` : p.type === 'text' ? `${p.id}="text"` : `${p.id} ${p.min}..${p.max}`)).join(', ')}`).join('\n');
 }
 
-const SIGNALS = 'beat (0→1 each beat), pulse (flash on each beat), bar, barpulse (flash each bar), bpm, level, drums, bass, other, vocals (stem levels 0..1), lfo.sin1, lfo.sin4, lfo.saw4, lfo.sq2, audio.low, audio.mid, audio.high, deck1.pulse … deck4.*, ctl.CrossFader, mix.crossfader, mix.ch1.fader-mix.ch4.fader, ctl.ChannelFader.1-4, ctl.jog.1-4 (−1..1), ctl.jogabs.1-4';
+const SIGNALS = 'beat (0→1 each beat), pulse (flash on each beat), bar, barpulse (flash each bar), bpm, level, drums, bass, other, vocals (stem levels 0..1), lfo.sin1, lfo.sin4, lfo.saw4, lfo.sq2, audio.low, audio.mid, audio.high, deck1.pulse … deck4.*, ctl.CrossFader, mix.crossfader, mix.ch1.fader-mix.ch4.fader, ctl.ChannelFader.1-4, ctl.jog.1-4 (−1..1), ctl.jogabs.1-4, beats (beats counted, for loops), midi.cc.<ch>.<n> / midi.note.<ch>.<n> (MIDI controllers on this computer), my.<name> (the patch\'s own signals: patch.signals = [{name, kind: slider|lfo|random|counter|envelope|trigger|toggle|math, …}])';
 
 export function shaderPrompt(description, { previous = null, error = null } = {}) {
   return `You write GPU shaders for Relighted, a VJ app for DJs. The shader is one node; its knobs (p_a…p_d, p_color) can be linked to the music by the user.

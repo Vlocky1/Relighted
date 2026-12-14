@@ -6,12 +6,14 @@
 //   nodes: { [id]: { id, op, x, y, params: {name: value}, inputs: [nodeId|null…], binds: {param: Bind} , code? } },
 // }
 // Bind = { src: signal key, amount, offset?, smooth? (0..0.99), curve? 'lin'|'sq'|'sqrt' }
+// node.bypass: the node passes its first input through unchanged.
+// patch.signals: the user's own signals ("my.<name>"), see shared/signals.js CUSTOM_KINDS.
 // A param value at render time = clamp(base + offset + amount * f(signal)).
 
 export const PATCH_VERSION = 1;
 
 export function emptyPatch(name = 'Untitled') {
-  return { v: PATCH_VERSION, name, output: null, nodes: {} };
+  return { v: PATCH_VERSION, name, output: null, nodes: {}, signals: [] };
 }
 
 const ID = /^[a-z][a-z0-9_]{0,31}$/;
@@ -46,6 +48,7 @@ export function addNode(patch, ops, op, { id, x = 0, y = 0, params = {}, code } 
   const node = { id: nid, op, x: Math.round(x), y: Math.round(y), params: defaultsOf(def), inputs: Array(def.inputs ?? 0).fill(null), binds: {} };
   if (def.custom) node.code = typeof code === 'string' ? code : def.template;
   patch.nodes[nid] = node;
+  for (const [k, b] of Object.entries(def.binds ?? {})) node.binds[k] = { ...b };
   for (const [k, v] of Object.entries(params)) setParam(patch, ops, nid, k, v);
   if (!patch.output && op === 'output') patch.output = nid;
   return node;
@@ -151,6 +154,111 @@ export function sanitize(raw, ops) {
     (n.inputs ?? []).forEach((from, slot) => { if (from && p.nodes[from]) { try { connect(p, from, id, slot, ops); } catch { /* loop */ } } });
     for (const [k, b] of Object.entries(n.binds ?? {})) { try { bind(p, ops, id, k, b); } catch { /* skip */ } }
   }
+  for (const [id, n] of Object.entries(src)) {
+    if (!p.nodes[id]) continue;
+    if (n.bypass) p.nodes[id].bypass = true;
+    if (typeof n.label === 'string' && n.label.trim()) p.nodes[id].label = n.label.slice(0, 40);
+    if (n.binds && typeof n.binds === 'object') for (const k of Object.keys(p.nodes[id].binds)) if (!(k in n.binds)) delete p.nodes[id].binds[k]; // a default link the user removed
+  }
+  p.signals = sanitizeSignals(raw?.signals);
   p.output = raw?.output && p.nodes[raw.output] ? raw.output : (Object.values(p.nodes).find((n) => n.op === 'output')?.id ?? null);
   return p;
+}
+
+// ------------------------------------------------------------------ the user's own signals
+export const SIGNAL_KINDS = {
+  slider: 'Slider (you move it)',
+  lfo: 'LFO (synced to the beat)',
+  random: 'Random on the beat',
+  counter: 'Step counter',
+  envelope: 'Follower (smooth a signal)',
+  trigger: 'Trigger (flash when a signal crosses)',
+  toggle: 'Toggle (each press flips)',
+  math: 'Math (two signals)',
+};
+const SIG_NAME = /^[a-z][a-z0-9_]{0,23}$/;
+
+/** One signal, cleaned: {name, kind, …settings}. Throws on a bad name or kind. */
+export function cleanSignal(s) {
+  const name = String(s?.name ?? '').toLowerCase();
+  if (!SIG_NAME.test(name)) throw new Error('A signal name is a-z, 0-9, _ (starts with a letter)');
+  if (!SIGNAL_KINDS[s?.kind]) throw new Error(`Unknown signal kind "${s?.kind}"`);
+  const num = (v, d, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+  const src = (v, d = 'pulse') => (typeof v === 'string' && v ? v.slice(0, 80) : d);
+  const o = { name, kind: s.kind };
+  if (s.kind === 'slider') o.value = num(s.value, 0.5, 0, 1);
+  if (s.kind === 'lfo') { o.shape = ['sine', 'triangle', 'saw', 'square', 'random'].includes(s.shape) ? s.shape : 'sine'; o.beats = num(s.beats, 4, 0.125, 64); o.phase = num(s.phase, 0, 0, 1); }
+  if (s.kind === 'random') { o.beats = num(s.beats, 1, 0.25, 64); o.smooth = num(s.smooth, 0.2, 0, 0.99); }
+  if (s.kind === 'counter') { o.beats = num(s.beats, 1, 0.25, 64); o.steps = Math.round(num(s.steps, 4, 2, 64)); }
+  if (s.kind === 'envelope') { o.src = src(s.src, 'level'); o.attack = num(s.attack, 0.02, 0, 5); o.release = num(s.release, 0.3, 0, 10); o.gain = num(s.gain, 1, 0, 10); }
+  if (s.kind === 'trigger') { o.src = src(s.src, 'drums'); o.threshold = num(s.threshold, 0.6, 0, 1); o.release = num(s.release, 0.25, 0.01, 10); }
+  if (s.kind === 'toggle') o.src = src(s.src, 'ctl.Pad.1');
+  if (s.kind === 'math') { o.a = src(s.a, 'drums'); o.b = src(s.b, 'bass'); o.op = ['add', 'subtract', 'multiply', 'max', 'min', 'average', 'difference'].includes(s.op) ? s.op : 'max'; o.gain = num(s.gain, 1, 0, 10); }
+  return o;
+}
+
+export function sanitizeSignals(list) {
+  const out = []; const seen = new Set();
+  for (const s of Array.isArray(list) ? list.slice(0, 64) : []) {
+    try { const c = cleanSignal(s); if (!seen.has(c.name)) { seen.add(c.name); out.push(c); } } catch { /* skip */ }
+  }
+  return out;
+}
+
+/** Add or replace one of the user's signals. */
+export function setSignal(patch, s) {
+  const c = cleanSignal(s);
+  patch.signals ??= [];
+  const i = patch.signals.findIndex((x) => x.name === c.name);
+  if (i >= 0) patch.signals[i] = c; else { if (patch.signals.length >= 64) throw new Error('64 signals at most'); patch.signals.push(c); }
+  return c;
+}
+
+export function removeSignal(patch, name) {
+  const i = (patch.signals ?? []).findIndex((x) => x.name === name);
+  if (i < 0) return false;
+  patch.signals.splice(i, 1);
+  return true;
+}
+
+// ------------------------------------------------------------------ copy / paste
+/** The chosen nodes as a clip (links to nodes outside the clip are dropped). */
+export function copyNodes(patch, ids) {
+  const set = new Set(ids.filter((id) => patch.nodes[id]));
+  const nodes = [...set].map((id) => {
+    const n = structuredClone(patch.nodes[id]);
+    n.inputs = n.inputs.map((x) => (set.has(x) ? x : null));
+    return n;
+  });
+  return { relighted: 'nodes', nodes };
+}
+
+/** Paste a clip: fresh ids, moved by (dx, dy), links inside the clip kept. Returns the new ids. */
+export function pasteNodes(patch, ops, clip, dx = 40, dy = 40) {
+  if (clip?.relighted !== 'nodes' || !Array.isArray(clip.nodes)) throw new Error('Nothing to paste');
+  const map = new Map(); const made = [];
+  for (const n of clip.nodes.slice(0, 200)) {
+    if (!ops[n?.op] || n.op === 'output' && Object.values(patch.nodes).some((x) => x.op === 'output')) continue;
+    const m = addNode(patch, ops, n.op, { x: (+n.x || 0) + dx, y: (+n.y || 0) + dy, params: n.params ?? {}, code: n.code });
+    m.binds = {};
+    for (const [k, b] of Object.entries(n.binds ?? {})) { try { bind(patch, ops, m.id, k, b); } catch { /* skip */ } }
+    if (n.bypass) m.bypass = true;
+    if (n.label) m.label = String(n.label).slice(0, 40);
+    map.set(n.id, m.id); made.push(m.id);
+  }
+  for (const n of clip.nodes) {
+    const to = map.get(n.id); if (!to) continue;
+    (n.inputs ?? []).forEach((from, slot) => { if (map.has(from)) { try { connect(patch, map.get(from), to, slot, ops); } catch { /* loop */ } } });
+  }
+  return made;
+}
+
+/** The node whose picture a node really shows: a bypassed node shows its first input. */
+export function resolveBypass(patch, id) {
+  for (let i = 0; i < 64 && id; i++) {
+    const n = patch.nodes[id];
+    if (!n?.bypass) return id;
+    id = n.inputs[0] ?? null;
+  }
+  return id;
 }

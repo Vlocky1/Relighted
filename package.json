@@ -1,7 +1,7 @@
 {
   "name": "relighted",
   "productName": "Relighted",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Visuals that move with your DJ set: a node-based VJ app linked to Reboxed.",
   "type": "module",
   "main": "src/main/main.js",

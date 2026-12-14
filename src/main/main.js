@@ -4,7 +4,7 @@ import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, screen
 import { Updater } from './updater.js';
 import { PRODUCT } from '../shared/product.js';
 import { join, normalize, sep, extname, dirname, basename } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readFile, writeFile, mkdir, readdir, copyFile, unlink } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -24,11 +24,13 @@ if (process.platform === 'win32') app.setAppUserModelId('com.relighted.app');
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
-  { scheme: 'asset', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+  { scheme: 'asset', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ]);
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
 const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+const VIDEO_EXT = new Set(['.mp4', '.webm', '.mov', '.m4v', '.ogv']);
+const ASSET_EXT = new Set([...IMAGE_EXT, ...VIDEO_EXT]);
 const dirs = { patches: join(appDir, 'patches'), assets: join(appDir, 'assets') };
 
 async function serveApp(request) {
@@ -42,8 +44,16 @@ async function serveApp(request) {
 async function serveAsset(request) {
   const name = basename(decodeURIComponent(new URL(request.url).pathname));
   const file = join(dirs.assets, name);
-  if (!IMAGE_EXT.has(extname(name).toLowerCase())) return new Response('Forbidden', { status: 403 });
-  try { return new Response(await readFile(file), { headers: { 'Content-Type': MIME[extname(name).toLowerCase()] } }); } catch { return new Response('Not found', { status: 404 }); }
+  if (!ASSET_EXT.has(extname(name).toLowerCase())) return new Response('Forbidden', { status: 403 });
+  // videos: streamed by the file loader (byte ranges, no whole-file read)
+  const cors = { 'Access-Control-Allow-Origin': 'app://rl' };
+  if (VIDEO_EXT.has(extname(name).toLowerCase())) {
+    const r = await net.fetch(pathToFileURL(file).toString(), { headers: request.headers }).catch(() => null);
+    if (!r) return new Response('Not found', { status: 404 });
+    const headers = new Headers(r.headers); headers.set('Access-Control-Allow-Origin', 'app://rl');
+    return new Response(r.body, { status: r.status, statusText: r.statusText, headers });
+  }
+  try { return new Response(await readFile(file), { headers: { 'Content-Type': MIME[extname(name).toLowerCase()], ...cors } }); } catch { return new Response('Not found', { status: 404 }); }
 }
 
 const safeName = (s) => String(s ?? '').replace(/[^\w .()-]/g, '').trim().slice(0, 60) || 'Untitled';
@@ -86,7 +96,7 @@ function registerIpc() {
     send: (ch, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...args); },
     quit: () => app.quit(),
   });
-  ipcMain.handle('update:check', () => (smoke || !app.isPackaged ? { newer: false } : updater.check()));
+  ipcMain.handle('update:check', () => (smoke || !app.isPackaged ? { current: app.getVersion(), latest: null, newer: false, dev: true } : updater.check()));
   ipcMain.handle('update:download', (_e, asset) => updater.download(asset));
   ipcMain.handle('update:install', (_e, file) => { if (smoke) return false; updater.install(file); return true; });
   ipcMain.handle('app:info', () => ({ version: app.getVersion(), smoke, packaged: app.isPackaged }));
@@ -121,9 +131,9 @@ function registerIpc() {
     return JSON.parse(await readFile(r.filePaths[0], 'utf8'));
   });
   // images
-  ipcMain.handle('asset:list', async () => (await readdir(dirs.assets).catch(() => [])).filter((f) => IMAGE_EXT.has(extname(f).toLowerCase())));
+  ipcMain.handle('asset:list', async () => (await readdir(dirs.assets).catch(() => [])).filter((f) => ASSET_EXT.has(extname(f).toLowerCase())));
   ipcMain.handle('asset:import', async () => {
-    const r = await dialog.showOpenDialog(win, { filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }], properties: ['openFile', 'multiSelections'] });
+    const r = await dialog.showOpenDialog(win, { filters: [{ name: 'Images and videos', extensions: [...ASSET_EXT].map((x) => x.slice(1)) }, { name: 'Images', extensions: [...IMAGE_EXT].map((x) => x.slice(1)) }, { name: 'Videos', extensions: [...VIDEO_EXT].map((x) => x.slice(1)) }], properties: ['openFile', 'multiSelections'] });
     const out = [];
     for (const f of r.filePaths ?? []) { const n = `${Date.now().toString(36)}-${safeName(basename(f, extname(f)))}${extname(f).toLowerCase()}`; await copyFile(f, join(dirs.assets, n)); out.push(n); }
     return out;

@@ -1,6 +1,7 @@
 // The node graph: cards with a live preview, wires from an output port (right) to an input port
-// (left). Drag the background to pan, wheel to zoom, drop operators from the palette, drop a signal
-// chip from the bottom strip onto a node to link it to that node's first number knob.
+// (left). Drag the background to pan, wheel to zoom, Ctrl/Shift + drag to select several nodes,
+// double-click the background (or Tab) to add a node there, drop operators from the palette, drop
+// a signal chip from the bottom strip onto a node to link it to that node's first number knob.
 import { h } from '../dom.js';
 
 const NODE_W = 196;
@@ -26,6 +27,10 @@ export class GraphView {
     this.el.addEventListener('wheel', (e) => { e.preventDefault(); this.zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.1 : 1 / 1.1); }, { passive: false });
     this.el.addEventListener('dragover', (e) => e.preventDefault());
     this.el.addEventListener('drop', (e) => this.drop(e));
+    this.el.addEventListener('dblclick', (e) => { if (e.target === this.el || e.target === this.world) this.app.quickAdd(e.clientX, e.clientY); });
+    this.el.addEventListener('mousemove', (e) => { this.mouse = { x: e.clientX, y: e.clientY }; });
+    this.box = h('div.selbox', { hidden: true });
+    this.el.append(this.box);
     this.apply();
   }
 
@@ -59,6 +64,8 @@ export class GraphView {
       c.title.textContent = n.label || ops[n.op].label;
       c.idEl.textContent = n.id;
       c.el.classList.toggle('sel', this.app.selected === n.id);
+      c.el.classList.toggle('multi', this.app.selection.has(n.id) && this.app.selected !== n.id);
+      c.el.classList.toggle('bypass', !!n.bypass);
       c.el.classList.toggle('out-node', patch.output === n.id);
       c.el.classList.toggle('err', this.app.engine?.errors.has(n.id));
       c.ins.forEach((p, i) => p.classList.toggle('filled', !!n.inputs[i]));
@@ -94,14 +101,20 @@ export class GraphView {
     const paths = [];
     const curve = (a, b) => { const dx = Math.max(40, Math.abs(b.x - a.x) * 0.5); return `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`; };
     for (const n of Object.values(this.app.patch.nodes)) {
-      n.inputs.forEach((from, i) => { if (from && this.app.patch.nodes[from]) paths.push(`<path d="${curve(this.portPos(from, 'out'), this.portPos(n.id, 'in', i))}"/>`); });
+      n.inputs.forEach((from, i) => { if (from && this.app.patch.nodes[from]) paths.push(`<path${n.bypass && i === 0 ? ' class="through"' : ''} d="${curve(this.portPos(from, 'out'), this.portPos(n.id, 'in', i))}"/>`); });
     }
     if (extra) paths.push(`<path class="live" d="${curve(extra.a, extra.b)}"/>`);
     this.svg.innerHTML = paths.join('');
   }
 
   down(e) {
-    if (e.button === 1 || (e.button === 0 && e.target === this.el) || (e.button === 0 && e.target === this.world)) {
+    const bg = e.target === this.el || e.target === this.world;
+    if (e.button === 0 && bg && (e.ctrlKey || e.shiftKey)) {
+      const r = this.el.getBoundingClientRect();
+      this.drag = { kind: 'box', sx: e.clientX, sy: e.clientY, r, add: new Set(this.app.selection) };
+      return;
+    }
+    if (e.button === 1 || (e.button === 0 && bg)) {
       this.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: this.view.x, vy: this.view.y };
       this.el.classList.add('panning');
       if (e.button === 0) this.app.select(null);
@@ -124,11 +137,12 @@ export class GraphView {
       e.preventDefault();
       return;
     }
-    this.app.select(id);
+    if (e.ctrlKey || e.shiftKey) { this.app.toggleSelect(id); return; }
+    if (!this.app.selection.has(id)) this.app.select(id); else this.app.focusNode(id);
     if (role === 'move' || e.target === nodeEl || e.target.tagName === 'CANVAS') {
-      const n = this.app.patch.nodes[id];
       this.app.beginLight();
-      this.drag = { kind: 'node', id, sx: e.clientX, sy: e.clientY, nx: n.x, ny: n.y, moved: false };
+      const group = [...this.app.selection].filter((x) => this.app.patch.nodes[x]).map((x) => ({ id: x, nx: this.app.patch.nodes[x].x, ny: this.app.patch.nodes[x].y }));
+      this.drag = { kind: 'node', id, sx: e.clientX, sy: e.clientY, group, moved: false };
     }
   }
 
@@ -136,11 +150,22 @@ export class GraphView {
     const d = this.drag; if (!d) return;
     if (d.kind === 'pan') { this.view.x = d.vx + e.clientX - d.sx; this.view.y = d.vy + e.clientY - d.sy; this.apply(); }
     else if (d.kind === 'node') {
-      const n = this.app.patch.nodes[d.id]; if (!n) return;
-      n.x = Math.round(d.nx + (e.clientX - d.sx) / this.view.s); n.y = Math.round(d.ny + (e.clientY - d.sy) / this.view.s);
+      const dx = (e.clientX - d.sx) / this.view.s; const dy = (e.clientY - d.sy) / this.view.s;
+      for (const g of d.group) {
+        const n = this.app.patch.nodes[g.id]; if (!n) continue;
+        n.x = Math.round(g.nx + dx); n.y = Math.round(g.ny + dy);
+        const c = this.cards.get(g.id); if (c) { c.el.style.left = `${n.x}px`; c.el.style.top = `${n.y}px`; }
+      }
       d.moved = true;
-      const c = this.cards.get(d.id); c.el.style.left = `${n.x}px`; c.el.style.top = `${n.y}px`;
       this.wires();
+    } else if (d.kind === 'box') {
+      const x0 = Math.min(d.sx, e.clientX); const y0 = Math.min(d.sy, e.clientY);
+      const x1 = Math.max(d.sx, e.clientX); const y1 = Math.max(d.sy, e.clientY);
+      Object.assign(this.box.style, { left: `${x0 - d.r.left}px`, top: `${y0 - d.r.top}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
+      this.box.hidden = false;
+      const a = this.toWorld(x0, y0); const b = this.toWorld(x1, y1);
+      const inBox = Object.values(this.app.patch.nodes).filter((n) => n.x + NODE_W > a.x && n.x < b.x && n.y + 140 > a.y && n.y < b.y).map((n) => n.id);
+      this.app.setSelection([...new Set([...d.add, ...inBox])]);
     } else if (d.kind === 'wire') this.wires({ a: this.portPos(d.from, 'out'), b: this.toWorld(e.clientX, e.clientY) });
   }
 
@@ -148,6 +173,7 @@ export class GraphView {
     const d = this.drag; this.drag = null;
     this.el.classList.remove('panning');
     if (!d) return;
+    if (d.kind === 'box') { this.box.hidden = true; return; }
     if (d.kind === 'node') { this.app.commitLight(); if (d.moved) this.app.changed('Move', { keepPanel: true }); }
     if (d.kind === 'wire') {
       const t = document.elementFromPoint(e.clientX, e.clientY);
@@ -177,16 +203,36 @@ export class GraphView {
     }
   }
 
-  /** Live previews (a few per frame so the GPU keeps its time for the show). */
-  previews(engine) {
+  /** The next few cards to refresh (a few per frame so the GPU keeps its time for the show). */
+  nextPreviews(n = 4) {
     const ids = [...this.cards.keys()];
-    if (!ids.length) return;
-    const n = Math.min(ids.length, 4);
+    if (!ids.length) return [];
     this.pi = (this.pi ?? 0) % ids.length;
-    for (let k = 0; k < n; k++) {
-      const id = ids[(this.pi + k) % ids.length];
-      if (engine.texOf(id)) engine.preview(id, this.cards.get(id).ctx);
+    const out = [];
+    for (let k = 0; k < Math.min(n, ids.length); k++) out.push(ids[(this.pi + k) % ids.length]);
+    this.pi += out.length;
+    return out;
+  }
+
+  /** Draw those cards' previews (a bypassed node shows what passes through it). */
+  previews(engine, ids) {
+    for (const id of ids) {
+      const c = this.cards.get(id); if (!c) continue;
+      const shown = engine.shown(this.app.patch, id);
+      if (shown && engine.texOf(shown)) engine.preview(shown, c.ctx);
+      else { c.ctx.fillStyle = '#000'; c.ctx.fillRect(0, 0, c.canvas.width, c.canvas.height); }
     }
-    this.pi += n;
+  }
+
+  /** Fit the view on some nodes (all when none given). */
+  frame(ids = null) {
+    const ns = (ids?.length ? ids.map((id) => this.app.patch.nodes[id]).filter(Boolean) : Object.values(this.app.patch.nodes));
+    if (!ns.length) return;
+    const x0 = Math.min(...ns.map((n) => n.x)) - 40; const y0 = Math.min(...ns.map((n) => n.y)) - 40;
+    const x1 = Math.max(...ns.map((n) => n.x + NODE_W)) + 40; const y1 = Math.max(...ns.map((n) => n.y + 150)) + 40;
+    const r = this.el.getBoundingClientRect();
+    const s = Math.max(0.3, Math.min(1.4, Math.min(r.width / (x1 - x0), r.height / (y1 - y0))));
+    this.view = { s, x: (r.width - (x1 - x0) * s) / 2 - x0 * s, y: (r.height - (y1 - y0) * s) / 2 - y0 * s };
+    this.apply();
   }
 }

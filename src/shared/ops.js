@@ -143,6 +143,80 @@ vec4 fx(vec2 uv) {
   if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return vec4(0.0);
   return texture(uIn3, q);
 }` },
+  pattern: { label: 'Pattern', group: 'Make', inputs: 0,
+    params: [choice('kind', 'Pattern', ['stripes', 'checker', 'dots', 'zigzag']), f('scale', 'Scale', 1, 60, 10), f('angle', 'Angle', -180, 180, 0), f('speed', 'Speed', -4, 4, 0.3), f('width', 'Width', 0.02, 0.98, 0.5), f('soft', 'Softness', 0, 0.5, 0.02), color('a', 'Colour A', [0, 0, 0]), color('b', 'Colour B', [1, 1, 1])],
+    frag: `vec4 fx(vec2 uv) {
+  vec2 q = rot(radians(p_angle)) * aspect(uv) * p_scale; q.x += uTime * p_speed; float k = p_kind; float v;
+  if (k < 0.5) v = fract(q.x);
+  else if (k < 1.5) { vec2 c = floor(q); v = mod(c.x + c.y, 2.0) < 1.0 ? 0.25 : 0.75; }
+  else if (k < 2.5) v = length(fract(q) - 0.5) * 1.4;
+  else v = fract(q.x + abs(fract(q.y) - 0.5));
+  float m = smoothstep(p_width - p_soft - 1e-3, p_width + p_soft + 1e-3, v);
+  if (k > 0.5 && k < 1.5) m = step(0.5, v);
+  return vec4(mix(p_b, p_a, m), 1.0);
+}` },
+  waves: { label: 'Waves', group: 'Make', inputs: 0,
+    params: [choice('kind', 'Kind', ['rings', 'lines', 'scope']), f('freq', 'Frequency', 1, 60, 12), f('speed', 'Speed', -6, 6, 1.5), f('amp', 'Amplitude', 0, 1, 0.3), f('thick', 'Thickness', 0.002, 0.2, 0.02), { id: 'count', label: 'Lines', type: 'int', min: 1, max: 12, default: 3 }, color('color', 'Colour', [0.3, 0.8, 1]), f('glow', 'Glow', 0, 2, 0.8)],
+    frag: `vec4 fx(vec2 uv) {
+  vec2 p = aspect(uv); float k = p_kind; float a = 0.0;
+  if (k < 0.5) { float w = sin(length(p) * p_freq - uTime * p_speed); a = smoothstep(1.0 - p_thick * 20.0, 1.0, w * 0.5 + 0.5); }
+  else if (k < 1.5) { float w = sin(p.y * p_freq + sin(p.x * 3.0 + uTime * p_speed) * p_amp * 6.0); a = smoothstep(1.0 - p_thick * 20.0, 1.0, w * 0.5 + 0.5); }
+  else {
+    for (int i = 0; i < 12; i++) {
+      if (i >= int(p_count)) break;
+      float fi = float(i);
+      float y = sin(p.x * p_freq * (1.0 + fi * 0.37) + uTime * p_speed * (1.0 + fi * 0.21) + fi) * p_amp * 0.5;
+      a = max(a, smoothstep(p_thick, 0.0, abs(p.y - y)));
+    }
+  }
+  vec3 c = p_color * a * (0.4 + p_glow);
+  return vec4(c, 1.0);
+}` },
+  cells: { label: 'Cells', group: 'Make', inputs: 0,
+    params: [f('scale', 'Scale', 1, 30, 6), f('speed', 'Speed', 0, 3, 0.4), choice('look', 'Look', ['distance', 'edges', 'flat colours']), f('hue', 'Hue', 0, 1, 0.55), f('spread', 'Colour spread', 0, 1, 0.3), f('bright', 'Brightness', 0, 2, 1)],
+    frag: `vec4 fx(vec2 uv) {
+  vec2 q = aspect(uv) * p_scale; vec2 i = floor(q); vec2 fq = fract(q);
+  float d1 = 9.0, d2 = 9.0; vec2 best = vec2(0.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(float(x), float(y)); vec2 id = i + g;
+    vec2 o = 0.5 + 0.45 * sin(uTime * p_speed + TAU * vec2(hash(id), hash(id + 7.7)));
+    float d = length(g + o - fq);
+    if (d < d1) { d2 = d1; d1 = d; best = id; } else if (d < d2) d2 = d;
+  }
+  float k = p_look; vec3 c;
+  if (k < 0.5) c = vec3(1.0 - d1);
+  else if (k < 1.5) c = vec3(1.0 - smoothstep(0.0, 0.08, d2 - d1));
+  else c = hsv(vec3(fract(p_hue + hash(best) * p_spread), 0.75, 1.0));
+  if (k < 1.5) c *= hsv(vec3(p_hue, 0.5, 1.0));
+  return vec4(c * p_bright, 1.0);
+}` },
+  sparks: { label: 'Sparks', group: 'Make', inputs: 0,
+    binds: { burst: { src: 'pulse', amount: 0.8, offset: 0, smooth: 0, curve: 'lin' } },
+    params: [f('burst', 'Burst (link to pulse)', 0, 1, 0.2), { id: 'count', label: 'Sparks', type: 'int', min: 8, max: 64, default: 40 }, f('speed', 'Speed', 0, 3, 1), f('size', 'Size', 0.2, 4, 1), f('spin', 'Spin', -2, 2, 0.2), color('color', 'Colour', [1, 0.6, 0.2])],
+    frag: `vec4 fx(vec2 uv) {
+  vec2 p = aspect(uv); vec3 c = vec3(0.0);
+  for (int i = 0; i < 64; i++) {
+    if (i >= int(p_count)) break;
+    float fi = float(i); float h = hash(vec2(fi, 3.7));
+    float life = fract(uTime * p_speed * (0.25 + 0.5 * h) + hash(vec2(fi, 9.1)));
+    float a = TAU * hash(vec2(fi, 1.3)) + uTime * p_spin;
+    vec2 pos = vec2(cos(a), sin(a)) * life * (0.25 + 0.75 * p_burst);
+    float d = length(p - pos);
+    float r = 0.014 * p_size; float glow = r / (d + r);
+    c += p_color * (smoothstep(r, 0.0, d) + 0.35 * glow * glow) * (1.0 - life) * (0.3 + p_burst);
+  }
+  return vec4(c, 1.0);
+}` },
+  video: { label: 'Video', group: 'Make', inputs: 0, source: 'video',
+    params: [{ id: 'file', label: 'Video', type: 'text', default: '' }, choice('fit', 'Fit', ['cover', 'contain', 'stretch']), f('speed', 'Speed', 0, 4, 1), f('zoom', 'Zoom', 0.1, 4, 1)],
+    frag: `vec4 fx(vec2 uv) {
+  vec2 q = (uv - 0.5) / p_zoom + 0.5;
+  if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return vec4(0.0);
+  return texture(uIn3, q);
+}` },
+  camera: { label: 'Camera', group: 'Make', inputs: 0, source: 'camera',
+    params: [{ id: 'device', label: 'Camera', type: 'text', default: '' }, choice('fit', 'Fit', ['cover', 'contain', 'stretch']), f('mirror', 'Mirror', 0, 1, 1)],
+    frag: `vec4 fx(vec2 uv) { vec2 q = uv; if (p_mirror > 0.5) q.x = 1.0 - q.x; return texture(uIn3, q); }` },
   shader: { label: 'Shader (code)', group: 'Make', inputs: 2, custom: true,
     params: [f('a', 'A', 0, 1, 0.5), f('b', 'B', 0, 1, 0.5), f('c', 'C', 0, 1, 0.5), f('d', 'D', 0, 1, 0.5), color('color', 'Colour', [0.3, 0.6, 1])],
     template: `// p_a … p_d and p_color are the knobs; tex(0, uv) / tex(1, uv) the inputs.
@@ -165,7 +239,7 @@ vec4 fx(vec2 uv) {
   else q = 1.0 - abs(1.0 - mod(q, 2.0));
   return tex(0, q);
 }` },
-  feedback: { label: 'Feedback', group: 'Change', inputs: 1,
+  feedback: { label: 'Feedback', group: 'Change', inputs: 1, usesPrev: true,
     params: [f('amount', 'Trail', 0, 0.99, 0.85), f('zoom', 'Zoom', 0.9, 1.1, 1.01), f('rotate', 'Rotate', -10, 10, 0.5), f('hue', 'Hue drift', -0.1, 0.1, 0.01), f('x', 'Drift X', -0.02, 0.02, 0), f('y', 'Drift Y', -0.02, 0.02, 0), choice('mode', 'Blend', ['over', 'add', 'max'])],
     frag: `vec4 fx(vec2 uv) {
   vec2 p = rot(-radians(p_rotate)) * (aspect(uv) / p_zoom) - vec2(p_x, p_y);
@@ -263,6 +337,119 @@ vec4 fx(vec2 uv) {
   vignette: { label: 'Vignette', group: 'Change', inputs: 1, params: [f('amount', 'Amount', 0, 2, 0.8), f('size', 'Size', 0.1, 1.5, 0.75)],
     frag: `vec4 fx(vec2 uv) { vec4 c = tex(0, uv); float d = length(aspect(uv)); return vec4(c.rgb * (1.0 - p_amount * smoothstep(p_size * 0.5, p_size, d)), c.a); }` },
 
+  level: { label: 'Level', group: 'Change', inputs: 1,
+    params: [f('opacity', 'Opacity', 0, 1, 1), f('bright', 'Brightness', 0, 4, 1), f('contrast', 'Contrast', 0, 4, 1), f('gamma', 'Gamma', 0.2, 3, 1), f('black', 'Black level', 0, 0.9, 0), f('white', 'White level', 0.1, 1, 1)],
+    frag: `vec4 fx(vec2 uv) {
+  vec4 c = tex(0, uv); vec3 r = clamp((c.rgb - p_black) / max(p_white - p_black, 1e-3), 0.0, 1.0);
+  r = (r * p_bright - 0.5) * p_contrast + 0.5; r = pow(max(r, 0.0), vec3(1.0 / p_gamma));
+  return vec4(clamp(r, 0.0, 1.0) * p_opacity, c.a * p_opacity);
+}` },
+  threshold: { label: 'Threshold', group: 'Change', inputs: 1,
+    params: [f('level', 'Level', 0, 1, 0.35), f('soft', 'Softness', 0, 0.5, 0.05), color('a', 'Below', [0, 0, 0]), color('b', 'Above', [1, 1, 1]), f('keep', 'Keep colours', 0, 1, 0)],
+    frag: `vec4 fx(vec2 uv) {
+  vec4 c = tex(0, uv); float m = smoothstep(p_level - p_soft - 1e-3, p_level + p_soft + 1e-3, luma(c.rgb));
+  return vec4(mix(mix(p_a, p_b, m), c.rgb * m, p_keep), 1.0);
+}` },
+  key: { label: 'Key (chroma / luma)', group: 'Change', inputs: 1,
+    params: [choice('mode', 'Key out', ['colour', 'dark', 'bright']), color('color', 'Colour', [0, 1, 0]), f('tolerance', 'Tolerance', 0, 1, 0.3), f('soft', 'Softness', 0, 0.5, 0.1), f('invert', 'Invert', 0, 1, 0)],
+    frag: `vec4 fx(vec2 uv) {
+  vec4 c = tex(0, uv); float d;
+  if (p_mode < 0.5) d = length(c.rgb - p_color) / 1.732; else if (p_mode < 1.5) d = luma(c.rgb); else d = 1.0 - luma(c.rgb);
+  float a = smoothstep(p_tolerance, p_tolerance + p_soft + 1e-3, d); a = mix(a, 1.0 - a, p_invert);
+  return vec4(c.rgb * a, c.a * a);
+}` },
+  tile: { label: 'Tile / flip', group: 'Change', inputs: 1,
+    params: [{ id: 'nx', label: 'Across', type: 'int', min: 1, max: 16, default: 2 }, { id: 'ny', label: 'Down', type: 'int', min: 1, max: 16, default: 2 }, choice('flip', 'Flip', ['none', 'mirror tiles', 'horizontal', 'vertical', 'both']), f('scroll', 'Scroll', -2, 2, 0)],
+    frag: `vec4 fx(vec2 uv) {
+  vec2 q = uv * vec2(p_nx, p_ny); q.x += uTime * p_scroll; vec2 cell = floor(q); q = fract(q); float k = p_flip;
+  if (k > 0.5 && k < 1.5) { if (mod(cell.x, 2.0) > 0.5) q.x = 1.0 - q.x; if (mod(cell.y, 2.0) > 0.5) q.y = 1.0 - q.y; }
+  if (k > 1.5 && k < 2.5 || k > 3.5) q.x = 1.0 - q.x;
+  if (k > 2.5) q.y = 1.0 - q.y;
+  return tex(0, q);
+}` },
+  crop: { label: 'Crop', group: 'Change', inputs: 1,
+    params: [f('left', 'Left', 0, 1, 0), f('right', 'Right', 0, 1, 1), f('bottom', 'Bottom', 0, 1, 0), f('top', 'Top', 0, 1, 1), choice('fill', 'Then', ['keep in place', 'stretch to fill'])],
+    frag: `vec4 fx(vec2 uv) {
+  vec2 lo = vec2(min(p_left, p_right), min(p_bottom, p_top)), hi = vec2(max(p_left, p_right), max(p_bottom, p_top));
+  if (p_fill > 0.5) return tex(0, mix(lo, hi, uv));
+  if (uv.x < lo.x || uv.y < lo.y || uv.x > hi.x || uv.y > hi.y) return vec4(0.0);
+  return tex(0, uv);
+}` },
+  bloom: { label: 'Bloom / glow', group: 'Change', inputs: 1,
+    params: [f('threshold', 'From brightness', 0, 1, 0.55), f('radius', 'Radius', 1, 40, 12), f('strength', 'Strength', 0, 4, 1.2), color('tint', 'Tint', [1, 1, 1])],
+    frag: `vec4 fx(vec2 uv) {
+  vec4 c = tex(0, uv); vec3 g = vec3(0.0); float w = 0.0; vec2 px = 1.0 / uRes;
+  for (int i = 0; i < 24; i++) {
+    float a = float(i) * 2.39996; float r = sqrt(float(i) / 24.0);
+    vec2 o = vec2(cos(a), sin(a)) * r * p_radius * px * 2.0;
+    vec3 s = tex(0, uv + o).rgb; float k = 1.0 - r * 0.7;
+    g += max(s - p_threshold, 0.0) * k; w += k;
+  }
+  return vec4(c.rgb + g / w * p_strength * 3.0 * p_tint, max(c.a, luma(g)));
+}` },
+  gradmap: { label: 'Gradient map', group: 'Change', inputs: 1,
+    params: [color('a', 'Shadows', [0.05, 0, 0.25]), color('b', 'Middle', [1, 0.1, 0.5]), color('c', 'Highlights', [1, 0.9, 0.4]), f('shift', 'Shift', -1, 1, 0), f('cycle', 'Cycle speed', 0, 2, 0), f('amount', 'Amount', 0, 1, 1)],
+    frag: `vec4 fx(vec2 uv) {
+  vec4 c = tex(0, uv); float t = fract(luma(c.rgb) + p_shift + uTime * p_cycle);
+  if (p_cycle == 0.0 && p_shift == 0.0) t = clamp(luma(c.rgb), 0.0, 1.0);
+  vec3 g = t < 0.5 ? mix(p_a, p_b, t * 2.0) : mix(p_b, p_c, t * 2.0 - 1.0);
+  return vec4(mix(c.rgb, g, p_amount), c.a);
+}` },
+  polar: { label: 'Polar', group: 'Change', inputs: 1,
+    params: [choice('dir', 'Direction', ['to polar (circle)', 'from polar (unroll)']), f('turns', 'Turns', 0.25, 8, 1), f('spin', 'Spin', -2, 2, 0)],
+    frag: `vec4 fx(vec2 uv) {
+  vec2 p = aspect(uv);
+  if (p_dir < 0.5) { float a = atan(p.y, p.x) / TAU + 0.5 + uTime * p_spin * 0.1; float r = length(p) * 2.0; return tex(0, vec2(fract(a * p_turns), clamp(r, 0.0, 1.0))); }
+  float a = (uv.x - 0.5) * TAU / p_turns + uTime * p_spin; float r = uv.y * 0.5;
+  vec2 q = vec2(cos(a), sin(a)) * r / vec2(uRes.x / uRes.y, 1.0) + 0.5; return tex(0, q);
+}` },
+  ripple: { label: 'Ripple', group: 'Change', inputs: 1,
+    params: [f('amount', 'Amount', 0, 0.1, 0.02), f('freq', 'Rings', 1, 80, 25), f('speed', 'Speed', -10, 10, 3), f('x', 'Centre X', -1, 1, 0), f('y', 'Centre Y', -1, 1, 0), f('fade', 'Fade out', 0, 4, 1)],
+    frag: `vec4 fx(vec2 uv) {
+  vec2 p = aspect(uv) - vec2(p_x, p_y) * 0.5; float r = length(p) + 1e-4;
+  float w = sin(r * p_freq - uTime * p_speed) * p_amount * exp(-r * p_fade);
+  return tex(0, uv + p / r * w);
+}` },
+  halftone: { label: 'Halftone', group: 'Change', inputs: 1,
+    params: [f('size', 'Dot size', 3, 60, 10), f('angle', 'Angle', 0, 90, 30), choice('look', 'Look', ['black dots', 'colour dots', 'lines']), color('ink', 'Ink', [0, 0, 0]), color('paper', 'Paper', [1, 1, 1])],
+    frag: `vec4 fx(vec2 uv) {
+  vec2 px = uv * uRes; vec2 q = rot(radians(p_angle)) * px / p_size; vec2 cell = floor(q) + 0.5;
+  vec2 cuv = (rot(-radians(p_angle)) * cell * p_size) / uRes; vec4 c = tex(0, clamp(cuv, 0.0, 1.0));
+  float l = luma(c.rgb);
+  if (p_look > 1.5) { float ink = 1.0 - smoothstep(-0.05, 0.05, abs(fract(q.y) - 0.5) - (1.0 - l) * 0.5); return vec4(mix(p_paper, p_ink, ink), 1.0); }
+  if (p_look > 0.5) { float dot1 = 1.0 - smoothstep(-0.05, 0.05, length(fract(q) - 0.5) - sqrt(l) * 0.55); return vec4(c.rgb * dot1, 1.0); }
+  float ink = 1.0 - smoothstep(-0.05, 0.05, length(fract(q) - 0.5) - sqrt(1.0 - l) * 0.6);
+  return vec4(mix(p_paper, p_ink, ink), 1.0);
+}` },
+  retro: { label: 'Retro TV', group: 'Change', inputs: 1,
+    params: [f('lines', 'Scan lines', 0, 1, 0.5), f('curve', 'Curve', 0, 0.5, 0.15), f('noise', 'Noise', 0, 1, 0.15), f('shift', 'Colour fringe', 0, 0.01, 0.002), f('roll', 'Roll', 0, 1, 0)],
+    frag: `vec4 fx(vec2 uv) {
+  vec2 q = uv * 2.0 - 1.0; q *= 1.0 + p_curve * dot(q, q) * 0.5; q = q * 0.5 + 0.5;
+  q.y = fract(q.y + uTime * p_roll * 0.2);
+  if (q.x < 0.0 || q.x > 1.0) return vec4(0.0, 0.0, 0.0, 1.0);
+  vec3 c = vec3(tex(0, q + vec2(p_shift, 0.0)).r, tex(0, q).g, tex(0, q - vec2(p_shift, 0.0)).b);
+  c *= 1.0 - p_lines * 0.5 * (0.5 + 0.5 * sin(q.y * uRes.y * PI));
+  c += (hash(q * uRes + uTime * 61.0) - 0.5) * p_noise * 0.4;
+  float v = smoothstep(0.0, 0.05, q.x) * smoothstep(1.0, 0.95, q.x) * smoothstep(0.0, 0.05, q.y) * smoothstep(1.0, 0.95, q.y);
+  return vec4(clamp(c * v, 0.0, 1.0), 1.0);
+}` },
+  scroll: { label: 'Scroll', group: 'Change', inputs: 1,
+    params: [f('x', 'Speed X', -2, 2, 0.2), f('y', 'Speed Y', -2, 2, 0), f('ox', 'Offset X', -1, 1, 0), f('oy', 'Offset Y', -1, 1, 0)],
+    frag: `vec4 fx(vec2 uv) { return tex(0, fract(uv + vec2(p_ox, p_oy) + uTime * vec2(p_x, p_y))); }` },
+  freeze: { label: 'Freeze', group: 'Change', inputs: 1, usesPrev: true,
+    params: [f('hold', 'Hold (link to a pad or lfo.sq2)', 0, 1, 0)],
+    frag: `vec4 fx(vec2 uv) { return p_hold > 0.5 ? texture(uPrev, uv) : tex(0, uv); }` },
+  sharpen: { label: 'Sharpen / emboss', group: 'Change', inputs: 1,
+    params: [choice('mode', 'Mode', ['sharpen', 'emboss']), f('amount', 'Amount', 0, 4, 1), f('angle', 'Light angle', 0, 360, 45)],
+    frag: `vec4 fx(vec2 uv) {
+  vec2 px = 1.0 / uRes; vec4 c = tex(0, uv);
+  if (p_mode < 0.5) { vec4 b = (tex(0, uv + vec2(px.x, 0.0)) + tex(0, uv - vec2(px.x, 0.0)) + tex(0, uv + vec2(0.0, px.y)) + tex(0, uv - vec2(0.0, px.y))) * 0.25; return vec4(clamp(c.rgb + (c.rgb - b.rgb) * p_amount * 2.0, 0.0, 1.0), c.a); }
+  vec2 d = vec2(cos(radians(p_angle)), sin(radians(p_angle))) * px * 1.5;
+  float e = luma(tex(0, uv + d).rgb) - luma(tex(0, uv - d).rgb);
+  return vec4(vec3(0.5 + e * p_amount * 2.0), 1.0);
+}` },
+  null: { label: 'Null (pass)', group: 'Change', inputs: 1, params: [], frag: 'vec4 fx(vec2 uv) { return tex(0, uv); }' },
+
   // ------------------------------------------------------------------ combine (two inputs)
   mix: { label: 'Mix', group: 'Combine', inputs: 2, params: [choice('mode', 'Mode', ['crossfade', 'over', 'add', 'multiply', 'screen', 'difference', 'lighten']), f('amount', 'Amount', 0, 1, 0.5)],
     frag: `vec4 fx(vec2 uv) {
@@ -280,6 +467,22 @@ vec4 fx(vec2 uv) {
     frag: `vec4 fx(vec2 uv) { vec4 a = tex(0, uv); float m = smoothstep(p_threshold - p_soft, p_threshold + p_soft + 1e-4, luma(tex(1, uv).rgb)); m = mix(m, 1.0 - m, p_invert); return a * m; }` },
   displace: { label: 'Displace', group: 'Combine', inputs: 2, params: [f('amount', 'Amount', 0, 0.5, 0.05), f('angle', 'Angle', 0, 360, 45)],
     frag: `vec4 fx(vec2 uv) { float l = luma(tex(1, uv).rgb) - 0.5; vec2 d = vec2(cos(radians(p_angle)), sin(radians(p_angle))) * l * p_amount; return tex(0, uv + d); }` },
+  composite: { label: 'Composite (4)', group: 'Combine', inputs: 4,
+    params: [choice('mode', 'Mode', ['over', 'add', 'screen', 'lighten', 'multiply']), f('a', 'Input 1', 0, 1, 1), f('b', 'Input 2', 0, 1, 1), f('c', 'Input 3', 0, 1, 1), f('d', 'Input 4', 0, 1, 1)],
+    frag: `vec4 fx(vec2 uv) {
+  vec4 L[4]; L[0] = tex(0, uv) * p_a; L[1] = tex(1, uv) * p_b; L[2] = tex(2, uv) * p_c; L[3] = tex(3, uv) * p_d;
+  vec3 r = p_mode > 3.5 ? vec3(1.0) : vec3(0.0); float a = 0.0;
+  for (int i = 0; i < 4; i++) {
+    vec4 c = L[i]; float m = p_mode;
+    if (m < 0.5) r = mix(r, c.rgb, c.a > 0.0 ? clamp(c.a, 0.0, 1.0) : 0.0);
+    else if (m < 1.5) r += c.rgb;
+    else if (m < 2.5) r = 1.0 - (1.0 - r) * (1.0 - c.rgb);
+    else if (m < 3.5) r = max(r, c.rgb);
+    else if (c.a > 0.0) r *= mix(vec3(1.0), c.rgb, clamp(c.a, 0.0, 1.0));
+    a = max(a, c.a);
+  }
+  return vec4(clamp(r, 0.0, 1.0), a);
+}` },
   switcher: { label: 'Switch', group: 'Combine', inputs: 4, params: [f('pick', 'Show input (0–3)', 0, 3, 0), f('fade', 'Blend between', 0, 1, 1)],
     frag: `vec4 fx(vec2 uv) {
   float k = clamp(p_pick, 0.0, 3.0); int i = int(floor(k)); float t = fract(k) * p_fade;

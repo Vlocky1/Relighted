@@ -8,9 +8,10 @@
 
 export const STEMS = ['drums', 'bass', 'other', 'vocals'];
 
-/** Keys offered in the link menu (controller keys appear as they are used). */
-export function signalCatalogue(deckCount = 4) {
+/** Keys offered in the link menu (controller keys appear as they are used). `custom`: the patch's own signals. */
+export function signalCatalogue(deckCount = 4, custom = []) {
   const k = [
+    ...custom.map((c) => [`my.${c.name}`, `Your signal: ${c.kind}`]),
     ['time', 'Seconds since start (slow ramps)'],
     ['beat', 'Beat phase of the master deck, 0 → 1 each beat'],
     ['pulse', 'Flash on each beat of the master deck, fades in a beat'],
@@ -26,6 +27,7 @@ export function signalCatalogue(deckCount = 4) {
     ['audio.kick', 'Kick detected on the input'],
     ['ctl.CrossFader', 'Crossfader (controller)'],
     ['mix.crossfader', 'Crossfader in Reboxed (mouse or controller)'],
+    ['beats', 'Beats counted since the start of the track (for loops of N beats)'],
   ];
   for (let d = 1; d <= deckCount; d++) {
     k.push([`deck${d}.phase`, `Deck ${d} beat phase`], [`deck${d}.pulse`, `Deck ${d} beat flash`], [`deck${d}.bar`, `Deck ${d} bar phase`],
@@ -48,6 +50,21 @@ export class Signals {
     this.jog = Object.create(null);
     this.frame = null; this.frameAt = -1e9;
     this.seenCtl = new Set();
+    this.custom = []; // the patch's own signals (set by the app)
+    this.cs = Object.create(null); // their state
+  }
+
+  /** A MIDI message from a controller plugged straight into this computer. */
+  takeMidi(data) {
+    const [st, a = 0, b = 0] = data ?? [];
+    const type = st & 0xf0; const ch = (st & 0x0f) + 1;
+    let key = null;
+    if (type === 0xb0) { key = `midi.cc.${ch}.${a}`; this.v[key] = b / 127; }
+    else if (type === 0x90 && b > 0) { key = `midi.note.${ch}.${a}`; this.v[key] = b / 127; this.pulses[`hit.${key}`] = 1; }
+    else if (type === 0x80 || type === 0x90) { key = `midi.note.${ch}.${a}`; this.v[key] = 0; }
+    else if (type === 0xe0) { key = `midi.pitch.${ch}`; this.v[key] = ((b << 7) | a) / 16383; }
+    if (key) this.seenCtl.add(key);
+    return key;
   }
 
   /** A frame from Reboxed (decks + controller events since the last frame). */
@@ -94,6 +111,7 @@ export class Signals {
       v[`deck${n}.phase`] = ((ph % 1) + 1) % 1;
       const barPh = (((d.beat ?? 1) - 1 + ph) / 4) % 1;
       v[`deck${n}.bar`] = barPh;
+      v[`deck${n}.beats`] = (d.bar ?? 0) * 4 + (d.beat ?? 1) - 1 + ph;
       if (d.playing && this.prevBeat[n] !== undefined && beatNo !== this.prevBeat[n]) {
         this.pulses[`deck${n}.pulse`] = 1;
         if (barPh < 0.25 && this.prevBar[n] > 0.75) this.pulses[`deck${n}.barpulse`] = 1;
@@ -123,6 +141,7 @@ export class Signals {
     v.pulse = m ? v[`deck${m}.pulse`] : this.pulses.free ?? 0;
     v.barpulse = m ? this.pulses[`deck${m}.barpulse`] ?? 0 : this.pulses.freebar ?? 0;
     v.bpm = (md?.bpm ?? 120) / 200;
+    v.beats = m ? v[`deck${m}.beats`] : v.time * 2;
     v.level = f ? (f.level ?? 0) : (v['audio.level'] ?? 0);
     for (const s of STEMS) v[s] = f ? stems[s] : (s === 'drums' ? v['audio.low'] ?? 0 : s === 'bass' ? v['audio.low'] ?? 0 : v['audio.mid'] ?? 0);
     const TAU = Math.PI * 2;
@@ -137,7 +156,63 @@ export class Signals {
       v[`ctl.jogabs.${d}`] = Math.abs(this.jog[d]);
     }
     for (const k of Object.keys(this.pulses)) if (k.startsWith('hit.')) { decay(k, 0.3); v[k] = this.pulses[k]; }
+    this.tickCustom(dt);
     return v;
+  }
+
+  /** The patch's own signals (my.<name>), in list order (one can use the ones before it). */
+  tickCustom(dt) {
+    const v = this.v; const live = new Set();
+    for (const c of this.custom ?? []) {
+      const key = `my.${c.name}`; live.add(c.name);
+      const st = (this.cs[c.name] ??= { val: 0, prev: 0, idx: null, target: 0, on: false });
+      let out = 0;
+      switch (c.kind) {
+        case 'slider': out = c.value ?? 0; break;
+        case 'lfo': {
+          const t = ((v.beats / (c.beats || 4) + (c.phase ?? 0)) % 1 + 1) % 1;
+          const idx = Math.floor(v.beats / (c.beats || 4));
+          if (c.shape === 'random' && st.idx !== idx) { st.idx = idx; st.target = Math.random(); }
+          out = { sine: 0.5 - 0.5 * Math.cos(t * Math.PI * 2), triangle: 1 - Math.abs(t * 2 - 1), saw: t, square: t < 0.5 ? 1 : 0, random: st.target }[c.shape] ?? t;
+          break;
+        }
+        case 'random': {
+          const idx = Math.floor(v.beats / (c.beats || 1));
+          if (st.idx !== idx) { st.idx = idx; st.target = Math.random(); }
+          const k = c.smooth > 0 ? 1 - Math.pow(c.smooth, dt * 60) : 1;
+          st.val += (st.target - st.val) * k; out = st.val; break;
+        }
+        case 'counter': {
+          const n = Math.max(2, c.steps || 4);
+          const step = ((Math.floor(v.beats / (c.beats || 1)) % n) + n) % n;
+          out = step / (n - 1); break;
+        }
+        case 'envelope': {
+          const x = this.get(c.src) * (c.gain ?? 1);
+          const tc = x > st.val ? c.attack : c.release;
+          st.val += (x - st.val) * (tc > 0 ? 1 - Math.exp(-dt / tc) : 1); out = st.val; break;
+        }
+        case 'trigger': {
+          const x = this.get(c.src);
+          if (x >= c.threshold && st.prev < c.threshold) st.val = 1;
+          else st.val *= Math.exp(-dt / Math.max(0.01, c.release));
+          st.prev = x; out = st.val; break;
+        }
+        case 'toggle': {
+          const x = this.get(c.src);
+          if (x > 0.5 && st.prev <= 0.5) st.on = !st.on;
+          st.prev = x; out = st.on ? 1 : 0; break;
+        }
+        case 'math': {
+          const a = this.get(c.a); const b = this.get(c.b);
+          out = ({ add: a + b, subtract: a - b, multiply: a * b, max: Math.max(a, b), min: Math.min(a, b), average: (a + b) / 2, difference: Math.abs(a - b) }[c.op] ?? a) * (c.gain ?? 1);
+          break;
+        }
+        default: break;
+      }
+      v[key] = Number.isFinite(out) ? out : 0;
+    }
+    for (const name of Object.keys(this.cs)) if (!live.has(name)) { delete this.cs[name]; delete v[`my.${name}`]; }
   }
 
   get(key) { return this.v[key] ?? 0; }

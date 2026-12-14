@@ -28,6 +28,7 @@ export class Inspector {
     rows.push(h('h3', {}, h('span', {}, def.label), h('input', { type: 'text', value: n.label ?? '', placeholder: n.id, onchange: (e) => { n.label = e.target.value.slice(0, 40) || undefined; this.app.changed('Rename'); } })));
     const actions = h('div.row', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '6px' } },
       n.op === 'output' ? null : h('button', { onclick: () => this.app.edit(() => this.app.api.set_output({ id: n.id }), 'Show') }, patch.output === n.id ? '● On screen' : 'Show on screen'),
+      def.inputs && n.op !== 'output' ? h(`button${n.bypass ? '.on' : ''}`, { title: 'Let the input through unchanged (B)', onclick: () => this.app.toggleBypass([n.id]) }, n.bypass ? 'Bypassed' : 'Bypass') : null,
       h('button', { onclick: () => this.app.duplicate(n.id) }, 'Duplicate'),
       h('button', { onclick: () => this.app.edit(() => this.app.api.remove_node({ id: n.id }), 'Delete') }, 'Delete'));
     rows.push(actions);
@@ -48,6 +49,8 @@ export class Inspector {
     if (p.type === 'choice') return h('div.prow', {}, h('div.pl', {}, h('span', {}, p.label), h('select', { onchange: (e) => set(e.target.value, false) }, ...p.options.map((o) => h('option', { value: o, selected: o === v }, o)))));
     if (p.type === 'text') {
       if (n.op === 'image') return this.imageRow(n, p);
+      if (n.op === 'video' && p.id === 'file') return this.videoRow(n, p);
+      if (n.op === 'camera' && p.id === 'device') return this.cameraRow(n, p);
       return h('div.prow', {}, h('div.pl', {}, h('span', {}, p.label)), h('textarea', { rows: 2, value: v, oninput: (e) => set(e.target.value), onchange: () => this.app.commitLight() }));
     }
     const step = p.type === 'int' ? 1 : (p.max - p.min) / 1000;
@@ -66,7 +69,7 @@ export class Inspector {
   bindBox(n, p, b) {
     const cur = b ?? { src: 'pulse', amount: (p.max - p.min) * 0.5, offset: 0, smooth: 0.2, curve: 'lin' };
     const apply = (patch) => { this.app.beginLight(); this.app.api.bind({ id: n.id, param: p.id, ...cur, ...patch }); Object.assign(cur, patch); this.app.changed('Link signal', { keepPanel: true }); clearTimeout(this.commitT); this.commitT = setTimeout(() => this.app.commitLight(), 600); };
-    const keys = signalCatalogue(4);
+    const keys = signalCatalogue(4, this.app.patch.signals);
     for (const k of this.app.signals.seenCtl) if (!keys.some((x) => x.key === k)) keys.push({ key: k, label: k });
     const sel = h('select', { onchange: (e) => apply({ src: e.target.value }) }, ...keys.map((k) => h('option', { value: k.key, selected: k.key === cur.src, title: k.label }, k.key)));
     if (!keys.some((k) => k.key === cur.src)) sel.prepend(h('option', { value: cur.src, selected: true }, cur.src));
@@ -94,6 +97,25 @@ export class Inspector {
       ]);
     };
     return h('div.prow', {}, h('div.pl', {}, h('span', {}, p.label), h('em', {}, n.params.file ? n.params.file.replace(/^[a-z0-9]+-/, '') : 'none')), h('button', { onclick: pick }, 'Choose an image…'));
+  }
+
+  videoRow(n, p) {
+    const pick = async () => {
+      const list = (await window.rl.assets.list()).filter((f) => /\.(mp4|webm|mov|m4v|ogv)$/i.test(f));
+      const m = modal('Videos', h('div', {}, list.length ? h('div.vlist', {}, ...list.map((f) => h('button', { onclick: () => { this.app.edit(() => this.app.api.set_params({ id: n.id, params: { file: f } }), 'Video'); m.close(); } }, f.replace(/^[a-z0-9]+-/, ''))))
+        : h('p.hint', {}, 'No video yet: import an MP4 or WebM loop (they play muted, looped).')), [
+        { label: 'Import…', run: async () => { await window.rl.assets.importFiles(); m.close(); pick(); return false; } },
+      ]);
+    };
+    return h('div.prow', {}, h('div.pl', {}, h('span', {}, p.label), h('em', {}, n.params.file ? n.params.file.replace(/^[a-z0-9]+-/, '') : 'none')), h('button', { onclick: pick }, 'Choose a video…'));
+  }
+
+  cameraRow(n, p) {
+    const sel = h('select', { onchange: (e) => this.app.edit(() => this.app.api.set_params({ id: n.id, params: { device: e.target.value } }), 'Camera') }, h('option', { value: '' }, 'Default camera'));
+    navigator.mediaDevices?.enumerateDevices().then((ds) => {
+      ds.filter((d) => d.kind === 'videoinput').forEach((d, i) => sel.append(h('option', { value: d.deviceId, selected: d.deviceId === n.params.device }, d.label || `Camera ${i + 1}`)));
+    }).catch(() => {});
+    return h('div.prow', {}, h('div.pl', {}, h('span', {}, p.label)), sel);
   }
 
   codeEditor(n) {
