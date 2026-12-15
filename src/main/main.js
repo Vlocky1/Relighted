@@ -9,7 +9,7 @@ import { readFile, writeFile, mkdir, readdir, copyFile, unlink } from 'node:fs/p
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { hostname } from 'node:os';
-import { guardIpc, hardenContents, hardenSession, isTrustedUrl } from './security.js';
+import { externalOk, guardIpc, hardenContents, hardenSession, isTrustedUrl } from './security.js';
 import { ReboxedLink } from './link.js';
 import { RpcServer } from './rpc.js';
 import { AiClient } from './ai.js';
@@ -162,7 +162,7 @@ function registerIpc() {
     if (error) p.reject(new Error(error)); else p.resolve(result);
   });
   ipcMain.handle('mcp:info', () => mcpInfo());
-  ipcMain.handle('open:external', (_e, url) => { if (/^https:\/\//.test(String(url))) shell.openExternal(String(url)); });
+  ipcMain.handle('open:external', (_e, url) => { const ok = externalOk(url); if (ok) shell.openExternal(String(url)); return ok; });
   // Reboxed link
   ipcMain.handle('link:state', () => link?.state ?? { connected: false });
   ipcMain.on('smoke:done', (_e, report) => finishSmoke(report));

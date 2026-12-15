@@ -1,7 +1,7 @@
 {
   "name": "relighted",
   "productName": "Relighted",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Visuals that move with your DJ set: a node-based VJ app linked to Reboxed.",
   "type": "module",
   "main": "src/main/main.js",
@@ -58,6 +58,15 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico"
     },
-    "copyright": "Copyright (c) 2026 Matéo Leclerc EI"
+    "copyright": "Copyright (c) 2026 Matéo Leclerc EI",
+    "electronFuses": {
+      "runAsNode": true,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    }
   }
 }
