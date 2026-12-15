@@ -12,6 +12,7 @@ import { GraphView } from './editor/graph.js';
 import { Inspector } from './editor/inspector.js';
 import { Panels } from './editor/panels.js';
 import { AudioIn } from './audio-in.js';
+import { playIntro } from './intro.js';
 
 const CFG_KEY = 'relighted.cfg';
 const UPDATE_EVERY = 30 * 60 * 1000;
@@ -479,6 +480,13 @@ async function smoke(app) {
   const step = (name, ok, info = '') => steps.push({ name, ok: !!ok, info: String(info) });
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   try {
+    // the launch intro: the drawn logo and the name, gone after a click
+    const intro = playIntro({ word: ['re', 'light', 'ed'], ms: 60000 });
+    await wait(250);
+    const introOk = !!intro && document.body.contains(intro) && intro.querySelector('.intro-logo')?.getAttribute('src') === 'assets/logo-anim.svg' && intro.textContent === 'relighted';
+    intro?.dispatchEvent(new PointerEvent('pointerdown'));
+    await wait(600);
+    step('launch intro shows the logo, a click removes it', introOk && !document.querySelector('.intro'), `intro ${introOk}`);
     // every operator compiles and draws
     const bad = [];
     const IMG = Object.entries(OPS).filter(([, d]) => d.kind !== 'signal');
@@ -639,6 +647,7 @@ async function smoke(app) {
 const app = new App(document.getElementById('app'));
 window.relighted = app;
 const smokeMode = new URLSearchParams(location.search).has('smoke');
+if (!smokeMode && app.cfg.intro !== false) playIntro({ word: ['re', 'light', 'ed'] });
 if (!smokeMode) await app.restore();
 app.start();
 if (smokeMode) requestAnimationFrame(() => app.graph.frame());

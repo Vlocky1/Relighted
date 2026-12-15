@@ -109,6 +109,7 @@ export class Panels {
     const ai = await window.rl.ai.status();
     const mcp = await window.rl.mcp.info();
     const lic = await window.rl.license.status();
+    const intro = h('input', { type: 'checkbox', checked: app.cfg.intro !== false });
     const disp = h('select', {}, ...displays.map((d) => h('option', { value: d.id, selected: d.id === app.cfg.display }, d.label)));
     const res = h('select', {}, ...[['1280x720', '1280 × 720 (light)'], ['1920x1080', '1920 × 1080'], ['2560x1440', '2560 × 1440 (strong GPU)']].map(([v, l]) => h('option', { value: v, selected: v === app.cfg.res }, l)));
     const devices = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === 'audioinput');
@@ -130,6 +131,9 @@ export class Panels {
       h('p.hint', {}, 'Run this once in a terminal: Claude Code can then read and build your patch live (nodes, links, shaders, screenshots). Relighted must be open.'),
       h('div.cmd', {}, mcp.command),
       h('div.row', {}, h('button', { onclick: () => { navigator.clipboard.writeText(mcp.command); toast('Copied'); } }, 'Copy the command')),
+      h('h4', {}, 'Look'),
+      h('div.row', {}, h('label', {}, 'Launch animation'), intro),
+      h('p.hint', {}, 'The logo drawing itself when Relighted opens.'),
       h('h4', { id: 'update' }, 'Updates'),
       h('div.row', {}, h('span', {}, `Relighted ${app.version ?? ''}`), h('button', { onclick: () => app.updateClick() }, app.update?.newer ? `Install ${app.update.latest}` : 'Check for updates')),
       h('p.hint', {}, 'Relighted checks every 30 minutes; the version button in the top bar turns orange when a new one is out.'),
@@ -139,7 +143,7 @@ export class Panels {
       h('p.hint', {}, `Relighted ${lic.product?.price ?? '5 €'} for life · Reboxed + Relighted pack ${lic.product?.packPrice ?? '9 €'} (one key for both). Free during the open beta.`),
       lic.key ? h('div.row', {}, h('span.hint', {}, `Key ${lic.key}`), h('button', { onclick: async () => { await window.rl.license.deactivate(); toast('This computer is free for the licence'); app.refreshLicence(); } }, 'Free this computer')) : null);
     modal('Settings', body, [{ label: 'Apply', primary: true, run: () => {
-      app.setCfg({ display: +disp.value, res: res.value, audioIn: audio.value });
+      app.setCfg({ display: +disp.value, res: res.value, audioIn: audio.value, intro: intro.checked });
     } }]);
     if (focus) body.querySelector(`#${focus}`)?.scrollIntoView();
   }
