@@ -483,7 +483,7 @@ async function smoke(app) {
     // the launch intro: the drawn logo and the name, gone after a click
     const intro = playIntro({ word: ['re', 'light', 'ed'], ms: 60000 });
     await wait(250);
-    const introOk = !!intro && document.body.contains(intro) && intro.querySelector('.intro-logo')?.getAttribute('src') === 'assets/logo-anim.svg' && intro.textContent === 'relighted';
+    const introOk = !!intro && document.body.contains(intro) && intro.querySelector('.intro-logo')?.getAttribute('src') === 'assets/logo-anim.webp' && intro.textContent === 'relighted';
     intro?.dispatchEvent(new PointerEvent('pointerdown'));
     await wait(600);
     step('launch intro shows the logo, a click removes it', introOk && !document.querySelector('.intro'), `intro ${introOk}`);
