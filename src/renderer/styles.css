@@ -297,3 +297,24 @@ button.on { background: var(--on); color: #000; }
 @keyframes intro-fade { 0% { opacity: 0; } 100% { opacity: 1; } }
 @keyframes intro-out { to { opacity: 0; transform: scale(1.06); } }
 .intro { --intro-c: #ffb547; --intro-c2: #c79bff; }
+
+/* ---------- collection ---------- */
+.dialog.wide { width: 920px; }
+.dialog.busy { pointer-events: none; opacity: .7; }
+.coll-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.coll .grow, .prow2 .grow { flex: 1; }
+.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap: 12px; }
+.pcard { position: relative; background: var(--panel-2); border-radius: var(--radius); box-shadow: 0 0 0 1px var(--line); padding: 6px; }
+.pcard.now { box-shadow: 0 0 0 1px var(--accent); }
+.pcard .pic { display: grid; place-items: center; width: 100%; aspect-ratio: 16/9; padding: 0; overflow: hidden; background: #000; }
+.pcard .pic img, .mini img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.nopic { color: var(--faint); font-size: 10px; font-weight: 500; }
+.pcard .tick { position: absolute; top: 12px; left: 12px; margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
+.pcard .pname { margin: 7px 2px 2px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcard .pinfo { display: flex; align-items: center; gap: 2px; margin-left: 2px; color: var(--dim); font-size: 10.5px; min-height: 22px; }
+.pcard .sure { color: #ff6a5e; }
+.plist { display: flex; flex-direction: column; gap: 4px; }
+.prow2 { display: flex; align-items: center; gap: 10px; padding: 5px 8px; background: var(--panel-2); border-radius: var(--radius); }
+.prow2.off { opacity: .55; }
+.prow2 small { color: var(--dim); }
+.mini { display: grid; place-items: center; width: 80px; aspect-ratio: 16/9; background: #000; overflow: hidden; flex: none; }

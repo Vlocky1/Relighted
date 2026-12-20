@@ -1,7 +1,6 @@
-// Dialogs: AI (shader / whole patch / image), patches (presets, saved, files), settings (output screen,
+// Dialogs: AI (shader / whole patch / image), settings (output screen,
 // resolution, sound input, Gemini key, Claude Code link, licence).
 import { h, toast, modal } from '../dom.js';
-import { PRESETS } from '../../shared/presets.js';
 import { shaderPrompt, patchPrompt, parseJsonAnswer } from '../../shared/ai-prompts.js';
 import { OPS, FAMILIES } from '../../shared/ops.js';
 import { SIGNAL_KINDS } from '../../shared/patch.js';
@@ -85,22 +84,6 @@ export class Panels {
         return true;
       } catch (err) { status.textContent = String(err.message ?? err); m.box.classList.remove('busy'); return false; }
     } }]);
-  }
-
-  async patches() {
-    const saved = await window.rl.patch.list();
-    const list = h('div', {},
-      h('h4', {}, 'Starting points'),
-      ...PRESETS.map((p) => h('div.row', {}, h('button', { onclick: () => { this.app.edit(() => this.app.api.new_patch({ patch: p }), 'Preset'); m.close(); } }, p.name))),
-      h('h4', {}, 'Saved'),
-      saved.length ? null : h('p.hint', {}, 'Nothing saved yet.'),
-      ...saved.map((n) => h('div.row', {}, h('button', { onclick: async () => { const p = await window.rl.patch.load(n); this.app.edit(() => this.app.api.new_patch({ patch: p }), 'Open'); m.close(); } }, n),
-        h('button.ghost', { title: 'Delete', onclick: async () => { await window.rl.patch.remove(n); m.close(); this.patches(); } }, '✕'))));
-    const m = modal('Patches', list, [
-      { label: 'Save this patch', primary: true, run: async () => { const n = await window.rl.patch.save(this.app.patch.name, this.app.patch); toast(`Saved as “${n}”`); } },
-      { label: 'Export file…', run: async () => { const f = await window.rl.patch.exportFile(this.app.patch); if (f) toast('Exported'); return false; } },
-      { label: 'Import file…', run: async () => { const p = await window.rl.patch.importFile(); if (p) this.app.edit(() => this.app.api.new_patch({ patch: p }), 'Import'); } },
-    ]);
   }
 
   async settings(focus = null) {
@@ -300,7 +283,7 @@ export class Panels {
       k('V', 'Monitor: the output or the selected node'),
       k('Ctrl+Z / Ctrl+Y', 'Undo / redo'),
       h('h4', {}, 'Show'),
-      k('F11', 'Output full screen on the chosen screen'), k('Ctrl+S', 'Patches'),
+      k('F11', 'Output full screen on the chosen screen'), k('Ctrl+S', 'Save the patch in your collection'),
       h('h4', {}, 'Signals'),
       h('p.hint', {}, 'Signal nodes (Tab › Signal · In / Math) are numbers: MIDI In, Reboxed, Beat, LFO… then Range, Binary, Math, Compare, Expression. Wire them together, then drop a signal wire on an image node to drive one of its knobs (drawn dashed). Or press ⚡ next to any knob, and Learn to pick a control by moving it.')), []);
   }
