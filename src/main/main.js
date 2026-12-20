@@ -10,6 +10,8 @@ import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { hostname } from 'node:os';
 import { externalOk, guardIpc, hardenContents, hardenSession, isTrustedUrl } from './security.js';
+import { Collection } from './collection.js';
+import { safeName } from '../shared/collection.js';
 import { ReboxedLink } from './link.js';
 import { RpcServer } from './rpc.js';
 import { AiClient } from './ai.js';
@@ -56,7 +58,7 @@ async function serveAsset(request) {
   try { return new Response(await readFile(file), { headers: { 'Content-Type': MIME[extname(name).toLowerCase()], ...cors } }); } catch { return new Response('Not found', { status: 404 }); }
 }
 
-const safeName = (s) => String(s ?? '').replace(/[^\w .()-]/g, '').trim().slice(0, 60) || 'Untitled';
+const RLTD = [{ name: 'Relighted collection', extensions: ['rltd'] }];
 
 let win = null;
 let output = null;
@@ -87,7 +89,7 @@ function createWindow() {
     child.on('closed', () => { output = null; win?.webContents.send('output:closed'); });
   });
   win.on('closed', () => { win = null; });
-  win.loadURL(`app://rl/renderer/index.html${smoke ? `?smoke=1${process.argv.includes('--menu') ? '&menu=1' : ''}` : ''}`);
+  win.loadURL(`app://rl/renderer/index.html${smoke ? `?smoke=1${process.argv.includes('--menu') ? '&menu=1' : ''}${process.argv.filter((x) => x.startsWith('--collection=')).map((x) => `&${x.slice(2)}`).join('')}` : ''}`);
 }
 
 function registerIpc() {
@@ -112,24 +114,43 @@ function registerIpc() {
     return true;
   });
   // patches
-  ipcMain.handle('patch:list', async () => (await readdir(dirs.patches).catch(() => [])).filter((f) => f.endsWith('.json') && f !== '_current.json').map((f) => f.slice(0, -5)));
-  ipcMain.handle('patch:load', async (_e, name) => JSON.parse(await readFile(join(dirs.patches, `${safeName(name)}.json`), 'utf8')));
-  ipcMain.handle('patch:save', async (_e, name, patch) => { await writeFile(join(dirs.patches, `${safeName(name)}.json`), JSON.stringify(patch, null, 1)); return safeName(name); });
-  ipcMain.handle('patch:delete', async (_e, name) => { await unlink(join(dirs.patches, `${safeName(name)}.json`)).catch(() => {}); return true; });
+  const coll = new Collection({ ...dirs, trash: smoke ? unlink : (f) => shell.trashItem(f) });
+  ipcMain.handle('patch:list', () => coll.list());
+  ipcMain.handle('patch:load', (_e, name) => coll.read(String(name)));
+  ipcMain.handle('patch:save', (_e, name, patch, o) => coll.save(name, patch, o));
+  ipcMain.handle('patch:rename', (_e, from, to) => coll.rename(String(from), to));
+  ipcMain.handle('patch:delete', (_e, name) => coll.remove(String(name)));
   ipcMain.handle('patch:current', async (_e, patch) => {
     const f = join(dirs.patches, '_current.json');
     if (patch === undefined) return JSON.parse(await readFile(f, 'utf8').catch(() => 'null'));
     await writeFile(f, JSON.stringify(patch)); return true;
   });
-  ipcMain.handle('patch:export', async (_e, patch) => {
-    const r = await dialog.showSaveDialog(win, { defaultPath: `${safeName(patch?.name)}.relighted.json`, filters: [{ name: 'Relighted patch', extensions: ['json'] }] });
-    if (r.canceled || !r.filePath) return null;
-    await writeFile(r.filePath, JSON.stringify(patch, null, 1)); return r.filePath;
+  // the collection as one .rltd file, to and from another Relighted (the smoke gives its own path)
+  const progress = (f) => win?.webContents.send('rltd:progress', f);
+  ipcMain.handle('rltd:export', async (_e, names, to) => {
+    let path = smoke ? to : null;
+    if (!path) {
+      const r = await dialog.showSaveDialog(win, { title: 'Export to a Relighted collection', defaultPath: `${names.length === 1 ? safeName(names[0]) : 'My Relighted collection'}.rltd`, filters: RLTD });
+      if (r.canceled || !r.filePath) return null;
+      path = r.filePath.toLowerCase().endsWith('.rltd') ? r.filePath : `${r.filePath}.rltd`;
+    }
+    return { path, ...(await coll.exportTo(path, names.map(String), { app: app.getVersion(), onProgress: progress })) };
   });
-  ipcMain.handle('patch:import', async () => {
-    const r = await dialog.showOpenDialog(win, { filters: [{ name: 'Relighted patch', extensions: ['json'] }], properties: ['openFile'] });
-    if (r.canceled || !r.filePaths[0]) return null;
-    return JSON.parse(await readFile(r.filePaths[0], 'utf8'));
+  ipcMain.handle('rltd:open', async (_e, from) => {
+    let path = typeof from === 'string' && from ? from : null;
+    if (!path) {
+      const r = await dialog.showOpenDialog(win, { title: 'Import a Relighted collection', filters: [{ name: 'Relighted collection or patch', extensions: ['rltd', 'json'] }], properties: ['openFile'] });
+      if (r.canceled || !r.filePaths[0]) return null;
+      path = r.filePaths[0];
+    }
+    // a single patch exported by Relighted 0.4 or older
+    if (extname(path).toLowerCase() === '.json') return { patch: JSON.parse(await readFile(path, 'utf8')) };
+    if (extname(path).toLowerCase() !== '.rltd') throw new Error('This is not a Relighted collection (.rltd)');
+    return coll.peek(path);
+  });
+  ipcMain.handle('rltd:import', (_e, path, picks) => {
+    if (extname(String(path)).toLowerCase() !== '.rltd') throw new Error('This is not a Relighted collection (.rltd)');
+    return coll.importFrom(String(path), picks, { onProgress: progress });
   });
   // images
   ipcMain.handle('asset:list', async () => (await readdir(dirs.assets).catch(() => [])).filter((f) => ASSET_EXT.has(extname(f).toLowerCase())));
@@ -151,7 +172,7 @@ function registerIpc() {
   ipcMain.handle('ai:image', async (_e, prompt, label) => {
     const img = await ai.image(prompt);
     const ext = img.mime.includes('jpeg') ? '.jpg' : img.mime.includes('webp') ? '.webp' : '.png';
-    const name = `${Date.now().toString(36)}-${safeName(label || prompt).slice(0, 30).replace(/\s+/g, '-')}${ext}`;
+    const name = `${Date.now().toString(36)}-${safeName(label || prompt).replace(/[^\w .()-]/g, '').slice(0, 30).replace(/\s+/g, '-')}${ext}`;
     await writeFile(join(dirs.assets, name), Buffer.from(img.data, 'base64'));
     return name;
   });
@@ -165,6 +186,10 @@ function registerIpc() {
   ipcMain.handle('open:external', (_e, url) => { const ok = externalOk(url); if (ok) shell.openExternal(String(url)); return ok; });
   // Reboxed link
   ipcMain.handle('link:state', () => link?.state ?? { connected: false });
+  if (smoke) {
+    ipcMain.handle('smoke:dir', () => appDir);
+    ipcMain.handle('smoke:image', async (_e, url) => { const n = `${Date.now().toString(36)}-smoke.png`; await writeFile(join(dirs.assets, n), Buffer.from(String(url).split(',')[1], 'base64')); return n; });
+  }
   ipcMain.on('smoke:done', (_e, report) => finishSmoke(report));
 }
 

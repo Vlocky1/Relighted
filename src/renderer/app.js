@@ -11,6 +11,7 @@ import { Engine } from './engine/gl.js';
 import { GraphView } from './editor/graph.js';
 import { Inspector } from './editor/inspector.js';
 import { Panels } from './editor/panels.js';
+import { CollectionWindow } from './editor/collection.js';
 import { AudioIn } from './audio-in.js';
 import { playIntro } from './intro.js';
 
@@ -33,6 +34,7 @@ export class App {
     this.clip = null;
     this.api = this.makeApi();
     this.panels = new Panels(this);
+    this.collection = new CollectionWindow(this);
     this.build(root);
   }
 
@@ -55,7 +57,7 @@ export class App {
     const top = h('div.top', {},
       h('div.wordmark', {}, h('img', { src: 'assets/logo.svg', alt: '' }), h('span', {}, 're', h('b', {}, 'light'), 'ed')),
       this.nameInput,
-      h('button', { title: 'Starting patches, your patches, import / export', onclick: () => this.panels.patches() }, 'Patches'),
+      h('button', { title: 'Your saved patches, starting points, import / export (.rltd)', onclick: () => this.collection.open() }, 'Collection'),
       h('button.icon', { title: 'Undo (Ctrl+Z)', onclick: () => this.undo() }, '↶'),
       h('button.icon', { title: 'Redo (Ctrl+Y)', onclick: () => this.redo() }, '↷'),
       h('span.sep'),
@@ -92,7 +94,7 @@ export class App {
     else if (e.ctrlKey && k === 'y') { e.preventDefault(); this.redo(); }
     else if (e.ctrlKey && k === 'a') { e.preventDefault(); this.setSelection(Object.keys(this.patch.nodes)); }
     else if (e.ctrlKey && k === 'd') { e.preventDefault(); this.duplicate(); }
-    else if (e.ctrlKey && k === 's') { e.preventDefault(); this.panels.patches(); }
+    else if (e.ctrlKey && k === 's') { e.preventDefault(); this.collection.save(); }
     else if (e.key === 'Delete' || e.key === 'Backspace') this.deleteSelection();
     else if (e.key === 'Tab') { e.preventDefault(); const m = this.graph.mouse; const r = this.graph.el.getBoundingClientRect(); this.quickAdd(m?.x ?? r.left + r.width / 2, m?.y ?? r.top + r.height / 2); }
     else if (k === 'b' && !e.ctrlKey) this.toggleBypass();
@@ -425,6 +427,7 @@ export class App {
     window.rl.info().then((i) => { this.version = i.version; this.paintVersion(); });
     if (this.cfg.audioIn) this.audioIn.start(this.cfg.audioIn).catch(() => {});
     this.startMidi();
+    this.collection.listenDrops();
     this.signals.custom = this.patch.signals ?? [];
     this.refreshLicence();
     this.checkUpdate();
@@ -469,7 +472,7 @@ export class App {
 
   async restore() {
     const saved = await window.rl.patch.current().catch(() => null);
-    if (saved?.nodes) { this.patch = P.sanitize(saved, OPS); this.changed('Restore'); }
+    if (saved?.nodes) { this.patch = P.sanitize(saved, OPS); if (typeof saved.from === 'string') this.patch.from = saved.from; this.changed('Restore'); }
     requestAnimationFrame(() => this.graph.frame());
   }
 }
@@ -622,6 +625,49 @@ async function smoke(app) {
       const vinfo = v ? `ready ${v.readyState} · ${v.videoWidth}x${v.videoHeight} · t ${v.currentTime.toFixed(2)} · err ${v.error?.code ?? '-'} ${v.error?.message ?? ''} · src ${v.currentSrc}` : 'no video element';
       app.undo();
       step('video: a loop from the library plays in a node', m[0] > 100, `mean ${m.map((x) => x.toFixed(0)).join(',')} · ${vinfo}`);
+    }
+    // the collection: save with a picture, a taken name is asked about, .rltd out and back in with its image
+    {
+      const dir = await window.rl.smokeDir();
+      for (const p of await window.rl.patch.list()) await window.rl.patch.remove(p.name);
+      const press = (text) => [...document.querySelectorAll('.dialog-buttons button')].find((b) => b.textContent.startsWith(text))?.click();
+      app.edit(() => app.api.new_patch({ patch: PRESETS[1] }), 'Open');
+      const c = document.createElement('canvas'); c.width = 64; c.height = 36;
+      const x = c.getContext('2d'); x.fillStyle = '#e33'; x.fillRect(0, 0, 64, 36); x.fillStyle = '#fff'; x.fillText(String(Date.now()).slice(-8), 2, 20);
+      const pic = await window.rl.smokeImage(c.toDataURL('image/png'));
+      app.edit(() => app.api.add_node({ op: 'image', id: 'pic', params: { file: pic } }), 'Image');
+      app.patch.name = 'Été néon';
+      const n1 = await app.collection.save();
+      app.edit(() => app.api.set_params({ id: 'grid', params: { lines: 9 } }), 'Lines');
+      const again = await app.collection.save();
+      app.edit(() => app.api.new_patch({ patch: { ...PRESETS[0], name: 'Été néon' } }), 'Open');
+      await wait(300);
+      const asked = app.collection.save(); await wait(400);
+      press('Keep both');
+      const n2 = await asked;
+      await app.collection.open(); await wait(200);
+      const cards = [...document.querySelectorAll('.pcard')];
+      const pics = cards.filter((k) => k.querySelector('img')?.naturalWidth === 320).length;
+      step('collection: saved with a picture, over its own entry, a taken name is asked about', n1 === 'Été néon' && again === n1 && n2 === 'Été néon (2)' && cards.length === 2 && pics === 2 && document.querySelector('.pcard.now .pname')?.textContent === n2 && document.querySelector('.pcard.now .pinfo span')?.textContent === 'open',
+        `${n1} · ${again} · ${n2} · ${pics}/${cards.length} pictures · ${document.querySelector('.pcard.now')?.textContent}`);
+      const list = await window.rl.patch.list();
+      const before = JSON.stringify((await window.rl.patch.load(n1)).nodes);
+      const out = await app.collection.exportFile(list, `${dir}\\smoke.rltd`);
+      const twice = await window.rl.rltd.open(out.path);
+      for (const p of list) await window.rl.patch.remove(p.name);
+      await window.rl.assets.remove(pic);
+      const job = app.collection.importFile(out.path); await wait(500);
+      const rows = document.querySelectorAll('.prow2').length;
+      press('Import');
+      const got = await job;
+      const back = await window.rl.patch.load(n1);
+      await app.collection.openPatch(n1); await wait(400);
+      step('collection .rltd: exported, imported back with its image, nothing twice', out.patches === 2 && out.media === 1 && twice.patches.every((p) => p.state === 'same') && twice.mediaNew === 0 && rows === 2 && got.added.length === 2 && got.media === 1 && JSON.stringify(back.nodes) === before && !!back.thumb && (await window.rl.assets.list()).includes(pic) && app.patch.nodes.pic?.params.file === pic && app.patch.from === n1 && !document.querySelector('.overlay'),
+        `${out.patches} patches, ${out.media} image, ${out.size} bytes · back ${got.added.join(', ')} · windows left ${document.querySelectorAll('.overlay').length}`);
+      document.querySelectorAll('.overlay').forEach((o) => o.remove());
+      const shot = new URLSearchParams(location.search).get('collection');
+      if (shot === 'import') { await window.rl.patch.remove(n2); app.collection.importFile(out.path); await wait(400); window.rl.smokeDone({ steps }); return; }
+      if (shot) { await app.collection.open(); await wait(200); window.rl.smokeDone({ steps }); return; }
     }
     // the version button: always there, checks on click
     step('version / update button in the top bar', /^v\d/.test(app.verBtn.textContent) && !app.verBtn.hidden, app.verBtn.textContent);

@@ -1,5 +1,5 @@
 // What the editor page may ask of the main process.
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const on = (channel) => (fn) => { const h = (_e, v) => fn(v); ipcRenderer.on(channel, h); return () => ipcRenderer.removeListener(channel, h); };
 
@@ -11,11 +11,17 @@ contextBridge.exposeInMainWorld('rl', {
   patch: {
     list: () => ipcRenderer.invoke('patch:list'),
     load: (n) => ipcRenderer.invoke('patch:load', n),
-    save: (n, p) => ipcRenderer.invoke('patch:save', n, p),
+    save: (n, p, o) => ipcRenderer.invoke('patch:save', n, p, o),
+    rename: (from, to) => ipcRenderer.invoke('patch:rename', from, to),
     remove: (n) => ipcRenderer.invoke('patch:delete', n),
     current: (p) => ipcRenderer.invoke('patch:current', p),
-    exportFile: (p) => ipcRenderer.invoke('patch:export', p),
-    importFile: () => ipcRenderer.invoke('patch:import'),
+  },
+  rltd: {
+    exportTo: (names, path) => ipcRenderer.invoke('rltd:export', names, path),
+    open: (path) => ipcRenderer.invoke('rltd:open', path),
+    importFrom: (path, picks) => ipcRenderer.invoke('rltd:import', path, picks),
+    onProgress: on('rltd:progress'),
+    pathOf: (file) => webUtils.getPathForFile(file),
   },
   assets: {
     list: () => ipcRenderer.invoke('asset:list'),
@@ -44,5 +50,7 @@ contextBridge.exposeInMainWorld('rl', {
     deactivate: () => ipcRenderer.invoke('license:deactivate'),
   },
   openExternal: (u) => ipcRenderer.invoke('open:external', u),
+  smokeDir: () => ipcRenderer.invoke('smoke:dir'),
+  smokeImage: (url) => ipcRenderer.invoke('smoke:image', url),
   smokeDone: (r) => ipcRenderer.send('smoke:done', r),
 });
