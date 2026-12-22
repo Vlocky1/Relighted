@@ -1,26 +1,47 @@
 // Relighted main process: windows (editor + output), Reboxed link, AI (Gemini), the local door for
-// AI agents (MCP), patches and images on disk, licence.
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, screen, session, shell } from 'electron';
+// AI agents (MCP), patches and images on disk, licence. When a part gives way (the page, the graphics
+// card, a screen), it is opened again where it was.
+import { app, BrowserWindow, dialog, ipcMain, MessageChannelMain, net, powerSaveBlocker, protocol, safeStorage, screen, session, shell } from 'electron';
 import { Updater } from './updater.js';
 import { PRODUCT } from '../shared/product.js';
 import { join, normalize, sep, extname, dirname, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readFile, writeFile, mkdir, readdir, copyFile, unlink } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, copyFile, unlink, appendFile, stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
-import { hostname } from 'node:os';
+import { constants as osConstants, hostname, setPriority } from 'node:os';
 import { externalOk, guardIpc, hardenContents, hardenSession, isTrustedUrl } from './security.js';
 import { Collection } from './collection.js';
 import { safeName } from '../shared/collection.js';
+import { translator } from '../shared/i18n.js';
+import { FR } from '../shared/lang/fr.js';
 import { ReboxedLink } from './link.js';
+import { ReboxedLook } from './reboxed-look.js';
+import { OutputPlace } from './output-place.js';
 import { RpcServer } from './rpc.js';
 import { AiClient } from './ai.js';
 import { LicenseManager } from './license.js';
+import { readJson, writeSafe } from './store.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcRoot = normalize(join(here, '..'));
 const smoke = process.argv.includes('--smoke');
-const appDir = join(app.getPath('appData'), smoke ? 'Relighted-smoke' : 'Relighted');
+const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) || null;
+// RELIGHTED_QUIET=1 (self-test only): no window at all, no graphics card, lowest priority. The test can
+// run while the computer is used for something else; what it measures in time says nothing then.
+const quiet = smoke && process.env.RELIGHTED_QUIET === '1';
+if (quiet) {
+  try { setPriority(osConstants.priority.PRIORITY_LOW); } catch { /* not allowed */ }
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('enable-unsafe-swiftshader'); // WebGL drawn by the processor
+}
+// a graphics driver that stops several times in a row must not lose the right to draw
+app.disableDomainBlockingFor3DAPIs();
+// Only when run from the source (tests by hand): --data-dir=<folder>, a throw-away app folder;
+// --link-ports=1234,1235, where to look for Reboxed.
+const devDir = app.isPackaged ? null : arg('data-dir');
+const devPorts = app.isPackaged ? null : arg('link-ports')?.split(',').map(Number).filter(Boolean) ?? null;
+const appDir = devDir ?? join(app.getPath('appData'), smoke ? 'Relighted-smoke' : 'Relighted');
 app.setPath('userData', appDir);
 if (process.platform === 'win32') app.setAppUserModelId('com.relighted.app');
 
@@ -34,12 +55,16 @@ const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
 const VIDEO_EXT = new Set(['.mp4', '.webm', '.mov', '.m4v', '.ogv']);
 const ASSET_EXT = new Set([...IMAGE_EXT, ...VIDEO_EXT]);
 const dirs = { patches: join(appDir, 'patches'), assets: join(appDir, 'assets') };
+const current = join(dirs.patches, '_current.json');
+// the page's rules do not reach its workers: they get the same ones with their own file
+const WORKER_RULES = "default-src 'self'; connect-src 'self' asset:";
 
 async function serveApp(request) {
   const url = new URL(request.url);
   const file = normalize(join(srcRoot, decodeURIComponent(url.pathname)));
   if (!file.startsWith(srcRoot + sep)) return new Response('Forbidden', { status: 403 });
-  try { return new Response(await readFile(file), { headers: { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream' } }); } catch { return new Response('Not found', { status: 404 }); }
+  const type = MIME[extname(file)] ?? 'application/octet-stream';
+  try { return new Response(await readFile(file), { headers: { 'Content-Type': type, ...(type === MIME['.js'] ? { 'Content-Security-Policy': WORKER_RULES } : {}) } }); } catch { return new Response('Not found', { status: 404 }); }
 }
 
 /** asset://local/<file name> -> an image of the asset library. */
@@ -55,64 +80,172 @@ async function serveAsset(request) {
     const headers = new Headers(r.headers); headers.set('Access-Control-Allow-Origin', 'app://rl');
     return new Response(r.body, { status: r.status, statusText: r.statusText, headers });
   }
-  try { return new Response(await readFile(file), { headers: { 'Content-Type': MIME[extname(name).toLowerCase()], ...cors } }); } catch { return new Response('Not found', { status: 404 }); }
+  try { return new Response(await readFile(file), { headers: { 'Content-Type': MIME[extname(name).toLowerCase()], ...cors } }); } catch { return new Response('Not found', { status: 404, headers: cors }); }
 }
-
-const RLTD = [{ name: 'Relighted collection', extensions: ['rltd'] }];
 
 let win = null;
 let output = null;
 let link = null;
 let rpc = null;
+let engine = null;               // the port straight to the engine's worker (Reboxed's frames)
 const pending = new Map();
 let rpcSeq = 0;
+let tx = translator(/^fr\b/i.test(app.getLocale()) ? FR : null); // the page says its language when it opens
 const securityLog = (m) => console.warn('[security]', m);
+const say = (channel, ...args) => { if (win && !win.isDestroyed() && !win.webContents.isCrashed()) win.webContents.send(channel, ...args); };
+
+/** What gave way, in <app folder>/relighted.log (short, no names, no files). */
+async function log(text) {
+  console.warn('[relighted]', text);
+  const file = join(appDir, 'relighted.log');
+  const big = (await stat(file).catch(() => null))?.size > 200000;
+  await (big ? writeFile : appendFile)(file, `${new Date().toISOString()} ${app.getVersion()} ${text}\n`).catch(() => {});
+}
+
+// ------------------------------------------------------------------ the output window
+const place = new OutputPlace();
+let old = null;                  // the output of a page that died: it stays (black) until the new one shows
+let reopen = null;               // that new one is wanted: {display, full}
+let awake = null;                // the screens do not go to sleep while the output is open
+const editorScreen = () => (win && !win.isDestroyed() ? screen.getDisplayMatching(win.getBounds()).id : null);
+const outputState = () => ({ open: !!output, full: place.full, waiting: place.waiting, display: place.on });
+
+/** Move the output on a screen, full screen or as a window that can be moved. */
+function putOutput(d) {
+  if (!output || output.isDestroyed()) return;
+  if (!smoke) {
+    output.setFullScreen(false);
+    const b = d.bounds;
+    if (place.full) { output.setBounds(b); output.setFullScreen(true); } else {
+      const w = Math.min(960, Math.round(b.width * 0.6)); const h = Math.round(w * 9 / 16);
+      output.setBounds({ x: b.x + Math.round((b.width - w) / 2), y: b.y + Math.round((b.height - h) / 2), width: w, height: h });
+    }
+    // the editor keeps the keyboard, unless the output covers it (Esc must work there)
+    if (d.id === editorScreen()) output.show(); else output.showInactive();
+  }
+  if (old) { const o = old; old = null; setTimeout(() => { if (!o.isDestroyed()) o.destroy(); }, 600); }
+  say('output:state', outputState());
+}
+
+function screensChanged() {
+  const r = place.changed(screen.getAllDisplays(), { editor: editorScreen() });
+  say('displays');
+  if (!output || output.isDestroyed()) return;
+  if (r.do === 'hide') { log('the screen of the output is gone'); output.setFullScreen(false); output.hide(); say('output:state', outputState()); }
+  if (r.do === 'show') putOutput(r.display);
+}
+
+// ------------------------------------------------------------------ the editor window
+let falls = [];                  // when the page stopped
+let leaving = false;
+const address = () => {
+  const q = new URLSearchParams();
+  if (smoke) q.set('smoke', '1');
+  if (quiet) q.set('quiet', '1');
+  if (process.argv.includes('--menu')) q.set('menu', '1');
+  for (const k of ['collection', 'lang', 'scene']) if (arg(k)) q.set(k, arg(k));
+  return `app://rl/renderer/index.html${q.size ? `?${q}` : ''}`;
+};
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1560, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0e0e0f', title: 'Relighted', icon: join(srcRoot, 'renderer', 'assets', 'icon.png'),
-    show: true, // the smoke too: a hidden window gets no animation frames
-    webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, backgroundThrottling: false },
+    width: 1560, height: 940, minWidth: 1100, minHeight: 700, backgroundColor: '#0e0e0f', title: `Relighted ${app.getVersion()}`, icon: join(srcRoot, 'renderer', 'assets', 'icon.png'),
+    show: !quiet,
+    webPreferences: { preload: join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, backgroundThrottling: false, offscreen: quiet },
   });
   win.removeMenu();
+  win.on('page-title-updated', (e) => e.preventDefault()); // the version stays in the title bar
   if (!smoke) win.maximize(); // full screen in a window, like Reboxed
   hardenContents(win.webContents, { log: securityLog });
-  // the output window: opened by the editor page itself (it draws into it)
+  // the output window: opened by the editor page itself (its engine draws into it)
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (!isTrustedUrl(url) || !new URL(url).pathname.endsWith('/renderer/output.html')) { securityLog(`blocked window ${url}`); return { action: 'deny' }; }
-    return { action: 'allow', overrideBrowserWindowOptions: { title: 'Relighted output', backgroundColor: '#000000', autoHideMenuBar: true, width: 960, height: 540, show: !smoke, webPreferences: { backgroundThrottling: false } } };
+    return { action: 'allow', overrideBrowserWindowOptions: { title: 'Relighted output', backgroundColor: '#000000', autoHideMenuBar: true, width: 960, height: 540, show: false, webPreferences: { backgroundThrottling: false, offscreen: quiet } } };
   });
   win.webContents.on('did-create-window', (child) => {
     output = child;
     child.removeMenu();
     hardenContents(child.webContents, { log: securityLog });
-    child.on('closed', () => { output = null; win?.webContents.send('output:closed'); });
+    if (awake === null && !smoke) awake = powerSaveBlocker.start('prevent-display-sleep');
+    child.on('closed', () => {
+      if (output !== child) return;
+      output = null; place.clear();
+      if (awake !== null) { powerSaveBlocker.stop(awake); awake = null; }
+      say('output:state', outputState());
+    });
   });
-  win.on('closed', () => { win = null; });
-  win.loadURL(`app://rl/renderer/index.html${smoke ? `?smoke=1${process.argv.includes('--menu') ? '&menu=1' : ''}${process.argv.filter((x) => x.startsWith('--collection=')).map((x) => `&${x.slice(2)}`).join('')}` : ''}`);
+  win.webContents.on('did-finish-load', () => {
+    // Windows slows down a program that is not in front: the show is often behind another window
+    if (!quiet) try { setPriority(win.webContents.getOSProcessId(), osConstants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* not allowed: normal priority */ }
+  });
+  watchPage();
+  // the page hands over the patch on screen, then everything closes together
+  win.on('close', (e) => {
+    if (leaving || smoke || win.webContents.isCrashed()) return;
+    e.preventDefault();
+    win.webContents.send('closing');
+    setTimeout(leave, 1500); // it does not answer: its last save is less than a second old
+  });
+  win.on('closed', () => { win = null; for (const w of [output, old]) if (w && !w.isDestroyed()) w.destroy(); });
+  win.loadURL(address());
 }
+
+function leave() { leaving = true; if (win && !win.isDestroyed()) win.close(); }
+
+/** The page dies or hangs: it is opened again, with its patch and its output screen. */
+function watchPage() {
+  win.webContents.on('render-process-gone', async (_e, d) => {
+    if (leaving || !win || win.isDestroyed() || d.reason === 'clean-exit') return;
+    log(`page: ${d.reason} (${d.exitCode})`);
+    const t = Date.now(); falls = [...falls.filter((x) => t - x < 60000), t];
+    if (output) { reopen = { display: place.on, full: place.full }; old = output; output = null; }
+    if (falls.length > 3 && !smoke) {
+      const r = await dialog.showMessageBox(win, { type: 'warning', title: 'Relighted', noLink: true, defaultId: 0, cancelId: 0, message: tx('Relighted keeps stopping.'), detail: tx('The patch on screen may ask too much of this computer. It can start again with an empty one: yours stays in the collection if you saved it.'), buttons: [tx('Try again'), tx('Start with an empty patch'), tx('Quit')] });
+      if (r.response === 2) { app.exit(1); return; }
+      if (r.response === 1) await writeSafe(current, 'null', { backup: true }).catch(() => {});
+      falls = [];
+    }
+    if (win && !win.isDestroyed()) await win.loadURL(address()).catch((err) => log(`page: ${err.message}`));
+  });
+  if (smoke) return;
+  let asking = false;
+  win.on('unresponsive', async () => {
+    if (asking || leaving) return;
+    asking = true; log('page: does not answer');
+    const r = await dialog.showMessageBox(win, { type: 'warning', title: 'Relighted', noLink: true, defaultId: 0, cancelId: 0, message: tx('The editor no longer answers.'), detail: tx('The show goes on without it. Starting the editor again puts the output in black for about two seconds, then the patch comes back.'), buttons: [tx('Wait'), tx('Start the editor again')] });
+    asking = false;
+    if (r.response === 1 && win && !win.isDestroyed()) win.webContents.forcefullyCrashRenderer();
+  });
+}
+
+const RLTD = () => [{ name: tx('Relighted collection'), extensions: ['rltd'] }];
 
 function registerIpc() {
   guardIpc(ipcMain, { log: securityLog });
-  const updater = new Updater({
-    version: app.getVersion(), fetch: (url, opts) => net.fetch(url, opts), tempDir: app.getPath('temp'),
-    send: (ch, ...args) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...args); },
-    quit: () => app.quit(),
-  });
+  const updater = new Updater({ version: app.getVersion(), fetch: (url, opts) => net.fetch(url, opts), tempDir: app.getPath('temp'), send: say, quit: () => app.quit() });
   ipcMain.handle('update:check', () => (smoke || !app.isPackaged ? { current: app.getVersion(), latest: null, newer: false, dev: true } : updater.check()));
   ipcMain.handle('update:download', (_e, asset) => updater.download(asset));
   ipcMain.handle('update:install', (_e, file) => { if (smoke) return false; updater.install(file); return true; });
-  ipcMain.handle('app:info', () => ({ version: app.getVersion(), smoke, packaged: app.isPackaged }));
-  ipcMain.handle('displays', () => screen.getAllDisplays().map((d, i) => ({ id: d.id, label: `${i + 1}: ${d.size.width}×${d.size.height}${d.id === screen.getPrimaryDisplay().id ? ' (main)' : ''}` })));
-  ipcMain.handle('output:place', (_e, { display, full }) => {
-    if (!output) return false;
-    const d = screen.getAllDisplays().find((x) => x.id === display) ?? screen.getPrimaryDisplay();
-    output.setFullScreen(false);
-    output.setBounds(d.bounds);
-    if (full) output.setFullScreen(true);
-    output.show();
-    return true;
+  ipcMain.handle('app:info', () => { const back = reopen; reopen = null; return { version: app.getVersion(), smoke, quiet, packaged: app.isPackaged, output: back }; });
+  ipcMain.on('app:lang', (_e, lang) => { tx = translator(lang === 'fr' ? FR : null); });
+  ipcMain.on('app:bye', async (_e, patch) => { await writeSafe(current, JSON.stringify(patch ?? null), { backup: true }).catch(() => {}); leave(); });
+  // the appearance chosen in Reboxed (the self-test has its own stand-in)
+  const look = new ReboxedLook(smoke ? join(appDir, 'reboxed') : join(app.getPath('appData'), 'Reboxed'));
+  ipcMain.handle('look:reboxed', () => look.read());
+  // screens
+  ipcMain.handle('displays', () => screen.getAllDisplays().map((d, i) => ({ id: d.id, n: i + 1, w: Math.round(d.size.width * d.scaleFactor), h: Math.round(d.size.height * d.scaleFactor), hz: Math.round(d.displayFrequency || 0), main: d.id === screen.getPrimaryDisplay().id, editor: d.id === editorScreen() })));
+  ipcMain.handle('output:place', (_e, { display = null, full = true } = {}) => {
+    if (!output) return null;
+    const d = place.place(screen.getAllDisplays(), { wanted: display, editor: editorScreen(), full });
+    if (d) putOutput(d);
+    return outputState();
   });
+  ipcMain.handle('output:full', (_e, full) => {
+    const d = output && screen.getAllDisplays().find((x) => x.id === place.on); if (!d) return outputState();
+    place.full = !!full; putOutput(d);
+    return outputState();
+  });
+  for (const [ev, ms] of [['display-removed', 0], ['display-added', 700], ['display-metrics-changed', 700]]) screen.on(ev, () => setTimeout(screensChanged, ms));
   // patches
   const coll = new Collection({ ...dirs, trash: smoke ? unlink : (f) => shell.trashItem(f) });
   ipcMain.handle('patch:list', () => coll.list());
@@ -121,16 +254,15 @@ function registerIpc() {
   ipcMain.handle('patch:rename', (_e, from, to) => coll.rename(String(from), to));
   ipcMain.handle('patch:delete', (_e, name) => coll.remove(String(name)));
   ipcMain.handle('patch:current', async (_e, patch) => {
-    const f = join(dirs.patches, '_current.json');
-    if (patch === undefined) return JSON.parse(await readFile(f, 'utf8').catch(() => 'null'));
-    await writeFile(f, JSON.stringify(patch)); return true;
+    if (patch === undefined) return readJson(current, (p) => !!p?.nodes);
+    await writeSafe(current, JSON.stringify(patch), { backup: true }); return true;
   });
   // the collection as one .rltd file, to and from another Relighted (the smoke gives its own path)
-  const progress = (f) => win?.webContents.send('rltd:progress', f);
+  const progress = (f) => say('rltd:progress', f);
   ipcMain.handle('rltd:export', async (_e, names, to) => {
     let path = smoke ? to : null;
     if (!path) {
-      const r = await dialog.showSaveDialog(win, { title: 'Export to a Relighted collection', defaultPath: `${names.length === 1 ? safeName(names[0]) : 'My Relighted collection'}.rltd`, filters: RLTD });
+      const r = await dialog.showSaveDialog(win, { title: tx('Export to a Relighted collection'), defaultPath: `${names.length === 1 ? safeName(names[0]) : tx('My Relighted collection')}.rltd`, filters: RLTD() });
       if (r.canceled || !r.filePath) return null;
       path = r.filePath.toLowerCase().endsWith('.rltd') ? r.filePath : `${r.filePath}.rltd`;
     }
@@ -139,12 +271,12 @@ function registerIpc() {
   ipcMain.handle('rltd:open', async (_e, from) => {
     let path = typeof from === 'string' && from ? from : null;
     if (!path) {
-      const r = await dialog.showOpenDialog(win, { title: 'Import a Relighted collection', filters: [{ name: 'Relighted collection or patch', extensions: ['rltd', 'json'] }], properties: ['openFile'] });
+      const r = await dialog.showOpenDialog(win, { title: tx('Import a Relighted collection'), filters: [{ name: tx('Relighted collection or patch'), extensions: ['rltd', 'json'] }], properties: ['openFile'] });
       if (r.canceled || !r.filePaths[0]) return null;
       path = r.filePaths[0];
     }
     // a single patch exported by Relighted 0.4 or older
-    if (extname(path).toLowerCase() === '.json') return { patch: JSON.parse(await readFile(path, 'utf8')) };
+    if (extname(path).toLowerCase() === '.json') { try { return { patch: JSON.parse(await readFile(path, 'utf8')) }; } catch { throw new Error('This file cannot be read as a patch'); } }
     if (extname(path).toLowerCase() !== '.rltd') throw new Error('This is not a Relighted collection (.rltd)');
     return coll.peek(path);
   });
@@ -155,7 +287,8 @@ function registerIpc() {
   // images
   ipcMain.handle('asset:list', async () => (await readdir(dirs.assets).catch(() => [])).filter((f) => ASSET_EXT.has(extname(f).toLowerCase())));
   ipcMain.handle('asset:import', async () => {
-    const r = await dialog.showOpenDialog(win, { filters: [{ name: 'Images and videos', extensions: [...ASSET_EXT].map((x) => x.slice(1)) }, { name: 'Images', extensions: [...IMAGE_EXT].map((x) => x.slice(1)) }, { name: 'Videos', extensions: [...VIDEO_EXT].map((x) => x.slice(1)) }], properties: ['openFile', 'multiSelections'] });
+    const ext = (s) => [...s].map((x) => x.slice(1));
+    const r = await dialog.showOpenDialog(win, { filters: [{ name: tx('Images and videos'), extensions: ext(ASSET_EXT) }, { name: tx('Images'), extensions: ext(IMAGE_EXT) }, { name: tx('Videos'), extensions: ext(VIDEO_EXT) }], properties: ['openFile', 'multiSelections'] });
     const out = [];
     for (const f of r.filePaths ?? []) { const n = `${Date.now().toString(36)}-${safeName(basename(f, extname(f)))}${extname(f).toLowerCase()}`; await copyFile(f, join(dirs.assets, n)); out.push(n); }
     return out;
@@ -184,11 +317,19 @@ function registerIpc() {
   });
   ipcMain.handle('mcp:info', () => mcpInfo());
   ipcMain.handle('open:external', (_e, url) => { const ok = externalOk(url); if (ok) shell.openExternal(String(url)); return ok; });
-  // Reboxed link
+  // Reboxed link: its frames go straight to the engine (a busy editor never holds them back)
   ipcMain.handle('link:state', () => link?.state ?? { connected: false });
+  ipcMain.on('link:port', (e) => {
+    const { port1, port2 } = new MessageChannelMain();
+    engine?.close(); engine = port1; port1.start();
+    e.sender.postMessage('link:port', null, [port2]);
+  });
   if (smoke) {
     ipcMain.handle('smoke:dir', () => appDir);
     ipcMain.handle('smoke:image', async (_e, url) => { const n = `${Date.now().toString(36)}-smoke.png`; await writeFile(join(dirs.assets, n), Buffer.from(String(url).split(',')[1], 'base64')); return n; });
+    ipcMain.handle('smoke:reboxed', async (_e, settings) => { await mkdir(join(appDir, 'reboxed'), { recursive: true }); await writeFile(join(appDir, 'reboxed', 'library.json'), JSON.stringify({ settings })); return true; });
+    ipcMain.handle('smoke:link', (_e, on) => standIn[on ? 'open' : 'close']());
+    ipcMain.handle('smoke:shot', async (_e, name) => { const to = arg('shots'); if (!to) return false; await mkdir(to, { recursive: true }); await writeFile(join(to, `${basename(String(name))}.png`), (await win.webContents.capturePage()).toPNG()); return true; });
   }
   ipcMain.on('smoke:done', (_e, report) => finishSmoke(report));
 }
@@ -202,7 +343,8 @@ function mcpInfo() {
 
 /** Ask the editor page (it holds the patch and the engine). */
 function callPage(method, params) {
-  if (!win) return Promise.reject(new Error('Relighted has no window'));
+  if (!win || win.isDestroyed()) return Promise.reject(new Error('Relighted has no window'));
+  if (win.webContents.isCrashed()) return Promise.reject(new Error('Relighted is starting again: try once more in a moment'));
   const id = ++rpcSeq;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { pending.delete(id); reject(new Error('Relighted did not answer in 20 s')); }, 20000);
@@ -219,7 +361,7 @@ async function finishSmoke(report) {
     report.steps.push(await mcpSmoke());
   } catch (err) { report.steps.push({ name: 'MCP server answers like for Claude Code', ok: false, info: String(err.message ?? err) }); }
   report.ok = report.steps.every((s) => s.ok);
-  const shot = process.argv.find((x) => x.startsWith('--shot='))?.slice(7);
+  const shot = arg('shot');
   if (shot && win) { await new Promise((r) => setTimeout(r, 600)); await writeFile(shot, (await win.webContents.capturePage()).toPNG()); }
   process.stdout.write(`${JSON.stringify(report)}\n`);
   app.exit(report.ok ? 0 : 1);
@@ -231,7 +373,7 @@ function mcpSmoke() {
     const p = spawn(exe, [script, ...(app.isPackaged ? [] : [srcRoot])], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', RELIGHTED_DIR: appDir }, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = ''; const got = [];
     const done = (ok, info) => { try { p.kill(); } catch { /* gone */ } resolve({ name: 'MCP server answers like for Claude Code (initialize, tools/list, add a node, screenshot)', ok, info }); };
-    const t = setTimeout(() => done(false, `timeout · ${out.slice(0, 300)}`), 20000);
+    const t = setTimeout(() => done(false, `timeout · ${out.slice(0, 300)}`), 40000);
     p.stdout.setEncoding('utf8');
     p.stdout.on('data', (d) => {
       out += d; let i;
@@ -257,27 +399,36 @@ function mcpSmoke() {
   });
 }
 
-/** Smoke only: a stand-in Reboxed serving one playing deck and a channel fader at 70 %. */
-function fakeReboxed() {
-  return new Promise((resolve) => {
-    const s = http.createServer((req, res) => {
-      if (req.url === '/hello') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ app: 'Reboxed', version: '1.51.0' })); return; }
-      if (req.url !== '/live') { res.writeHead(404); res.end(); return; }
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
-      let phase = 0; let n = 0;
-      const t = setInterval(() => {
-        phase = (phase + 0.12) % 1;
-        const f = { t: Date.now(), master: 0, level: 0.8, decks: [{ loaded: true, playing: true, bpm: 128, phase, beat: 1, bar: 1, level: 0.8, stems: { drums: 0.9, bass: 0.6, other: 0.3, vocals: 0.2 } }], events: n++ % 10 === 0 ? [{ name: 'ChannelFader', deck: 0, value01: 0.7 }] : [] };
-        res.write(`data: ${JSON.stringify(f)}\n\n`);
-      }, 33);
-      req.on('close', () => clearInterval(t));
+/** Smoke only: a stand-in Reboxed serving one playing deck and a channel fader at 70 %. It can be closed and opened again. */
+class StandIn {
+  constructor() { this.port = null; this.server = null; this.open_ = new Set(); }
+
+  open() {
+    return new Promise((resolve) => {
+      const s = this.server = http.createServer((req, res) => {
+        if (req.url === '/hello') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ app: 'Reboxed', version: '1.51.0' })); return; }
+        if (req.url !== '/live') { res.writeHead(404); res.end(); return; }
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
+        let phase = 0; let n = 0;
+        const t = setInterval(() => {
+          phase = (phase + 0.12) % 1;
+          const f = { t: Date.now(), master: 0, level: 0.8, decks: [{ loaded: true, playing: true, bpm: 128, phase, beat: 1, bar: 1, level: 0.8, stems: { drums: 0.9, bass: 0.6, other: 0.3, vocals: 0.2 } }], events: n++ % 10 === 0 ? [{ name: 'ChannelFader', deck: 0, value01: 0.7 }] : [] };
+          res.write(`data: ${JSON.stringify(f)}\n\n`);
+        }, 33);
+        req.on('close', () => clearInterval(t));
+      });
+      s.on('connection', (c) => { this.open_.add(c); c.on('close', () => this.open_.delete(c)); });
+      s.listen(this.port ?? 0, '127.0.0.1', () => { this.port = s.address().port; resolve(this.port); });
     });
-    s.listen(0, '127.0.0.1', () => resolve(s.address().port));
-  });
+  }
+
+  close() { for (const c of this.open_) c.destroy(); return new Promise((r) => { this.server.close(() => r(true)); }); }
 }
+const standIn = smoke ? new StandIn() : null;
 
 if (!smoke && !app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('child-process-gone', (_e, d) => { if (d.reason !== 'clean-exit' && d.reason !== 'killed') log(`${d.type} process: ${d.reason} (${d.exitCode})`); });
 
 app.whenReady().then(async () => {
   await mkdir(dirs.patches, { recursive: true });
@@ -290,7 +441,10 @@ app.whenReady().then(async () => {
     // the smoke runs as an open beta; its own step checks the licence window
     ...(smoke ? { product: { ...PRODUCT, betaKeyRequired: false } } : {}) });
   await license.load();
-  if (!smoke) license.loadRemoteConfig();
+  const changed = () => say('license:changed');
+  // a key is checked again online now and then (it goes on without the internet for a while)
+  const recheck = () => { if (license.status().needsCheck) license.validate().then(changed, () => {}); };
+  if (!smoke) { license.loadRemoteConfig().then(changed, () => {}); recheck(); setInterval(recheck, 6 * 3600 * 1000).unref(); }
   ipcMain.handle('license:status', () => license.status());
   ipcMain.handle('license:activate', (_e, key) => license.activate(key));
   ipcMain.handle('license:validate', () => license.validate());
@@ -298,15 +452,14 @@ app.whenReady().then(async () => {
   rpc = new RpcServer({ file: join(appDir, 'mcp.json'), call: callPage });
   await rpc.start().catch((err) => console.warn('rpc', err.message));
   createWindow();
-  let ports;
-  if (smoke) ports = [await fakeReboxed()];
   link = new ReboxedLink({
-    ports,
-    onFrame: (f) => win?.webContents.send('link:frame', f),
-    onState: (s) => win?.webContents.send('link:state', s),
+    ports: smoke ? [await standIn.open()] : devPorts ?? undefined,
+    // the page only needs what the DJ touches (Learn, the list of controls)
+    onFrame: (f) => { engine?.postMessage(f); if (f.events?.length) say('link:events', f.events); },
+    onState: (s) => say('link:state', s),
   });
   link.start();
-  if (smoke) smokeTimer = setTimeout(() => { process.stdout.write(`${JSON.stringify({ ok: false, error: 'smoke timeout' })}\n`); app.exit(1); }, 240000);
+  if (smoke) smokeTimer = setTimeout(() => { process.stdout.write(`${JSON.stringify({ ok: false, error: 'smoke timeout' })}\n`); app.exit(1); }, quiet ? 600000 : 240000);
 });
 
 app.on('window-all-closed', () => { link?.stop(); rpc?.stop(); app.quit(); });

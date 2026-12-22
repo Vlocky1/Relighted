@@ -1,7 +1,7 @@
 // Google Gemini with the user's own API key: writes shaders and patches from a description, and draws
 // images for the asset library. The key is kept encrypted in the main process (userData/ai.json) and
 // never sent back to the page. Only the description typed by the user (and the code to fix) is sent.
-import { readFile, writeFile } from 'node:fs/promises';
+import { readJson, writeSafe } from './store.js';
 
 export const DEFAULT_MODEL = 'gemini-flash-latest';
 export const IMAGE_MODEL = 'gemini-2.5-flash-image';
@@ -21,7 +21,7 @@ export class AiClient {
 
   async load() {
     if (!this.cfg) {
-      const disk = JSON.parse(await readFile(this.file, 'utf8').catch(() => '{}'));
+      const disk = (await readJson(this.file)) ?? {};
       let key = disk.geminiKey;
       if (disk.geminiKeyEnc && this.crypt) { try { key = this.crypt.decrypt(disk.geminiKeyEnc); } catch { key = undefined; } }
       this.cfg = { geminiKey: key || undefined, model: disk.model };
@@ -32,7 +32,7 @@ export class AiClient {
   async save() {
     const c = this.cfg;
     const enc = c.geminiKey && this.crypt ? this.crypt.encrypt(c.geminiKey) : null;
-    await writeFile(this.file, JSON.stringify({ model: c.model, ...(enc ? { geminiKeyEnc: enc } : { geminiKey: c.geminiKey }) }));
+    await writeSafe(this.file, JSON.stringify({ model: c.model, ...(enc ? { geminiKeyEnc: enc } : { geminiKey: c.geminiKey }) }));
   }
 
   /** What the page may know: is a key set, which model. */
@@ -63,7 +63,7 @@ export class AiClient {
    */
   async ask(prompt, { wait = (ms) => new Promise((r) => setTimeout(r, ms)), timeoutMs = 30000 } = {}) {
     const c = await this.load();
-    if (!c.geminiKey) throw new Error('No Gemini API key (Settings > AI)');
+    if (!c.geminiKey) throw new Error('No Gemini API key (Preferences > AI)');
     if (typeof prompt !== 'string' || prompt.length > 60000) throw new Error('prompt too long');
     // the chosen model, then the default one, then the light one (often free when the others are overloaded)
     const models = [...new Set([c.model || DEFAULT_MODEL, DEFAULT_MODEL, 'gemini-flash-lite-latest'])];
@@ -104,7 +104,7 @@ export class AiClient {
   /** Draw an image from a description: {mime, data (base64)}. */
   async image(prompt, { timeoutMs = 90000, model = IMAGE_MODEL } = {}) {
     const c = await this.load();
-    if (!c.geminiKey) throw new Error('No Gemini API key (Settings > AI)');
+    if (!c.geminiKey) throw new Error('No Gemini API key (Preferences > AI)');
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 4000) throw new Error('Describe the image (4000 characters at most)');
     let last;
     for (const pause of [0, 3000]) {

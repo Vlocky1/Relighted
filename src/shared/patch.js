@@ -17,6 +17,9 @@ export function emptyPatch(name = 'Untitled') {
 }
 
 const ID = /^[a-z][a-z0-9_]{0,31}$/;
+const place = (v) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(-1e6, Math.min(1e6, n)) : 0; };
+const plain = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}); // whatever a file holds there
+const listOf = (v) => (Array.isArray(v) ? v : []);
 
 export function newId(patch, op) {
   const base = String(op).toLowerCase().replace(/[^a-z0-9]/g, '') || 'node';
@@ -31,7 +34,7 @@ export function defaultsOf(def) {
 }
 
 export function clampParam(p, v) {
-  if (p.type === 'color') return Array.isArray(v) ? v.slice(0, 3).map((x) => Math.max(0, Math.min(1, Number(x) || 0))) : p.default;
+  if (p.type === 'color') return Array.isArray(v) ? [0, 1, 2].map((i) => Math.max(0, Math.min(1, Number(v[i]) || 0))) : [...(p.default ?? [1, 1, 1])];
   if (p.type === 'choice') return p.options.includes(v) ? v : p.default;
   if (p.type === 'text') return String(v ?? '').slice(0, 400);
   const n = Number(v);
@@ -45,7 +48,7 @@ export function addNode(patch, ops, op, { id, x = 0, y = 0, params = {}, code } 
   const nid = id ?? newId(patch, op);
   if (!ID.test(nid)) throw new Error(`Bad node id "${nid}" (a-z, 0-9, _)`);
   if (patch.nodes[nid]) throw new Error(`Node "${nid}" already exists`);
-  const node = { id: nid, op, x: Math.round(x), y: Math.round(y), params: defaultsOf(def), inputs: Array(def.inputs ?? 0).fill(null), binds: {} };
+  const node = { id: nid, op, x: place(x), y: place(y), params: defaultsOf(def), inputs: Array(def.inputs ?? 0).fill(null), binds: {} };
   if (def.custom) node.code = typeof code === 'string' ? code : def.template;
   patch.nodes[nid] = node;
   for (const [k, b] of Object.entries(def.binds ?? {})) node.binds[k] = { ...b };
@@ -141,30 +144,31 @@ export function renderOrder(patch, root = patch.output, ops = null) {
   return out;
 }
 
-/** Repair anything loaded from disk / an AI answer: unknown ops dropped, params clamped, links checked. */
+/** Repair anything loaded from disk / an AI answer: unknown ops dropped, params clamped, links checked.
+ *  Whatever it is given it answers a patch, never an error: a broken file cannot stop the app. */
 export function sanitize(raw, ops) {
   const p = emptyPatch(typeof raw?.name === 'string' ? raw.name.slice(0, 80) : 'Untitled');
-  const src = raw && typeof raw.nodes === 'object' ? raw.nodes : {};
+  const src = plain(raw?.nodes);
   for (const [id, n] of Object.entries(src)) {
-    if (!ID.test(id) || !ops[n?.op]) continue;
+    if (!ID.test(id) || typeof n?.op !== 'string' || !Object.hasOwn(ops, n.op)) continue;
     try {
-      addNode(p, ops, n.op, { id, x: +n.x || 0, y: +n.y || 0, code: n.code });
-      for (const [k, v] of Object.entries(n.params ?? {})) { try { setParam(p, ops, id, k, v); } catch { /* old param */ } }
+      addNode(p, ops, n.op, { id, x: n.x, y: n.y, code: n.code });
+      for (const [k, v] of Object.entries(plain(n.params))) { try { setParam(p, ops, id, k, v); } catch { /* old param */ } }
     } catch { /* skip */ }
   }
   for (const [id, n] of Object.entries(src)) {
     if (!p.nodes[id]) continue;
-    (n.inputs ?? []).forEach((from, slot) => { if (from && p.nodes[from]) { try { connect(p, from, id, slot, ops); } catch { /* loop */ } } });
-    for (const [k, b] of Object.entries(n.binds ?? {})) { try { bind(p, ops, id, k, b); } catch { /* skip */ } }
+    listOf(n.inputs).forEach((from, slot) => { if (typeof from === 'string' && p.nodes[from]) { try { connect(p, from, id, slot, ops); } catch { /* loop */ } } });
+    for (const [k, b] of Object.entries(plain(n.binds))) { try { bind(p, ops, id, k, b); } catch { /* skip */ } }
   }
   for (const [id, n] of Object.entries(src)) {
     if (!p.nodes[id]) continue;
-    if (n.bypass) p.nodes[id].bypass = true;
+    if (n.bypass && ops[n.op].inputs && n.op !== 'output') p.nodes[id].bypass = true;
     if (typeof n.label === 'string' && n.label.trim()) p.nodes[id].label = n.label.slice(0, 40);
     if (n.binds && typeof n.binds === 'object') for (const k of Object.keys(p.nodes[id].binds)) if (!(k in n.binds)) delete p.nodes[id].binds[k]; // a default link the user removed
   }
   p.signals = sanitizeSignals(raw?.signals);
-  p.output = raw?.output && p.nodes[raw.output] ? raw.output : (Object.values(p.nodes).find((n) => n.op === 'output')?.id ?? null);
+  p.output = typeof raw?.output === 'string' && p.nodes[raw.output] ? raw.output : (Object.values(p.nodes).find((n) => n.op === 'output')?.id ?? null);
   return p;
 }
 
@@ -241,17 +245,18 @@ export function pasteNodes(patch, ops, clip, dx = 40, dy = 40) {
   if (clip?.relighted !== 'nodes' || !Array.isArray(clip.nodes)) throw new Error('Nothing to paste');
   const map = new Map(); const made = [];
   for (const n of clip.nodes.slice(0, 200)) {
-    if (!ops[n?.op] || n.op === 'output' && Object.values(patch.nodes).some((x) => x.op === 'output')) continue;
-    const m = addNode(patch, ops, n.op, { x: (+n.x || 0) + dx, y: (+n.y || 0) + dy, params: n.params ?? {}, code: n.code });
+    if (typeof n?.op !== 'string' || !Object.hasOwn(ops, n.op) || n.op === 'output' && Object.values(patch.nodes).some((x) => x.op === 'output')) continue;
+    const m = addNode(patch, ops, n.op, { x: (+n.x || 0) + dx, y: (+n.y || 0) + dy, code: n.code });
+    for (const [k, v] of Object.entries(plain(n.params))) { try { setParam(patch, ops, m.id, k, v); } catch { /* a knob of another version */ } }
     m.binds = {};
-    for (const [k, b] of Object.entries(n.binds ?? {})) { try { bind(patch, ops, m.id, k, b); } catch { /* skip */ } }
+    for (const [k, b] of Object.entries(plain(n.binds))) { try { bind(patch, ops, m.id, k, b); } catch { /* skip */ } }
     if (n.bypass) m.bypass = true;
     if (n.label) m.label = String(n.label).slice(0, 40);
     map.set(n.id, m.id); made.push(m.id);
   }
   for (const n of clip.nodes) {
-    const to = map.get(n.id); if (!to) continue;
-    (n.inputs ?? []).forEach((from, slot) => { if (map.has(from)) { try { connect(patch, map.get(from), to, slot, ops); } catch { /* loop */ } } });
+    const to = map.get(n?.id); if (!to) continue;
+    listOf(n.inputs).forEach((from, slot) => { if (map.has(from)) { try { connect(patch, map.get(from), to, slot, ops); } catch { /* loop */ } } });
   }
   return made;
 }

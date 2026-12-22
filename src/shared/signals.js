@@ -50,6 +50,8 @@ export class Signals {
     this.pulses = Object.create(null); // decaying flashes
     this.jog = Object.create(null);
     this.frame = null; this.frameAt = -1e9;
+    this.step = 1; // how many frames of the screen the last one took (smoothing keeps its speed when some are skipped)
+    this.decks = 0; // how many decks spoke at the last frame
     this.seenCtl = new Set();
     this.custom = []; // the patch's own signals (set by the app)
     this.cs = Object.create(null); // their state
@@ -108,7 +110,11 @@ export class Signals {
     v.time = now - this.t0;
     const decay = (k, per) => { this.pulses[k] = (this.pulses[k] ?? 0) * Math.exp(-dt / per); };
     const f = this.frame && now - this.frameAt < 2 ? this.frame : null; // a silent link for 2 s = Reboxed gone
+    if (this.frame && !f) { this.frame = null; this.prevBeat = []; this.prevBar = []; } // its return is not a beat
     const decks = f?.decks ?? [];
+    // a deck that is not there any more goes quiet (the faders stay where the DJ left them)
+    for (let n = decks.length + 1; n <= this.decks; n++) for (const k of ['pulse', 'barpulse', 'level', 'playing', ...STEMS]) { v[`deck${n}.${k}`] = 0; this.pulses[`deck${n}.${k}`] = 0; }
+    this.decks = decks.length;
     const stems = { drums: 0, bass: 0, other: 0, vocals: 0 };
     decks.forEach((d, i) => {
       const n = i + 1;
@@ -233,7 +239,8 @@ export class Signals {
     x = (curveFn[b.curve] ?? curveFn.lin)(x);
     if (b.smooth > 0) {
       const prev = this.smoothed[slot];
-      x = prev === undefined ? x : prev * b.smooth + x * (1 - b.smooth);
+      const s = this.step === 1 ? b.smooth : b.smooth ** this.step;
+      x = prev === undefined ? x : prev * s + x * (1 - s);
       this.smoothed[slot] = x;
     }
     const out = base + (b.offset ?? 0) + (b.amount ?? 1) * x;

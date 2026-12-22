@@ -131,7 +131,7 @@ export const SIGOPS = {
   },
   audio: {
     label: 'Sound In', group: 'Signal In', kind: 'signal', inputs: 0,
-    help: 'The sound card input chosen in Settings (level and three bands).',
+    help: 'The sound card input chosen in the Preferences (level and three bands).',
     params: [],
     channels: () => ['level', 'low', 'mid', 'high'],
     eval: ({ sig }) => [['level', sig.get('audio.level')], ['low', sig.get('audio.low')], ['mid', sig.get('audio.mid')], ['high', sig.get('audio.high')]],
@@ -360,12 +360,13 @@ export function signalOrder(patch, ops) {
 
 /**
  * Evaluate every signal node once (call each frame). Publishes `op.<id>.<channel>` into sig.v and
- * returns { id: [[channel, value], …] }. `store` keeps per-node state between frames.
+ * returns { id: [[channel, value], …] }. `store` keeps per-node state between frames; `order` is
+ * signalOrder's answer when it is already known (the engine works it out once per patch).
  */
-export function evalSignals(patch, ops, sig, store, { dt, t, midi }) {
+export function evalSignals(patch, ops, sig, store, { dt, t, midi, order = signalOrder(patch, ops) }) {
   const outs = {};
   const beats = sig.get('beats');
-  for (const id of signalOrder(patch, ops)) {
+  for (const id of order) {
     const n = patch.nodes[id]; const def = ops[n.op];
     const s = store.get(id) ?? {}; store.set(id, s);
     const vals = { ...n.params };

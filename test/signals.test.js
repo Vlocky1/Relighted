@@ -57,3 +57,26 @@ test('a linked knob: amount, offset, curve, smoothing, range', () => {
   const v = s.apply('d', 0, { src: 'drums', amount: 1, smooth: 0.9 }, p);
   assert.ok(v > 0.5 && v < 0.6);
 });
+
+test('Reboxed closed in the middle of a track: its decks go quiet, the faders stay, its return is not a beat', () => {
+  const s = new Signals();
+  const frame = (phase) => ({ master: 0, level: 0.8, decks: [{ playing: true, bpm: 120, phase, beat: 1, bar: 1, level: 0.8, stems: { drums: 0.9, bass: 0.5, other: 0.2, vocals: 0.1 } }], events: [{ name: 'ChannelFader', deck: 0, value01: 0.7 }], mixer: { crossfader: 0.25 } });
+  s.takeFrame(frame(0.9), 0); s.tick(0.01); s.tick(0.1);
+  assert.ok(s.get('deck1.level') > 0.7 && s.get('deck1.drums') > 0.8 && s.get('deck1.playing') === 1);
+  for (let t = 0.2; t < 3; t += 0.1) s.tick(t);
+  for (const k of ['level', 'playing', 'drums', 'bass', 'pulse']) assert.equal(s.get(`deck1.${k}`), 0, k);
+  assert.equal(s.linked(3), false);
+  assert.equal(s.get('ctl.ChannelFader.1'), 0.7);
+  assert.equal(s.get('mix.crossfader'), 0.25);
+  s.takeFrame(frame(0.2), 5); s.tick(5);
+  assert.equal(s.get('deck1.pulse'), 0);
+  assert.ok(s.linked(5) && s.get('deck1.drums') > 0.8);
+});
+
+test('smoothing keeps its speed when frames are skipped', () => {
+  const a = new Signals(); const b = new Signals(); const k = { src: 'x', amount: 1, smooth: 0.8 };
+  for (const s of [a, b]) { s.v.x = 0; s.apply('n.p', 0, k, {}); s.v.x = 1; }
+  let one; for (let i = 0; i < 6; i++) one = a.apply('n.p', 0, k, {});
+  b.step = 3; b.apply('n.p', 0, k, {}); const two = b.apply('n.p', 0, k, {});
+  assert.ok(Math.abs(one - two) < 1e-12, `${one} ${two}`);
+});

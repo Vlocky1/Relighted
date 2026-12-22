@@ -5,7 +5,7 @@
 // carries its own Host header: all three are refused.
 import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { writeSafe } from './store.js';
 
 /**
  * Is this Host header this computer itself (127.0.0.1 / localhost, on our port)? A web site whose name
@@ -45,7 +45,7 @@ export class RpcServer {
       } catch { /* port taken */ }
     }
     if (!this.server) throw new Error('No free local port for the AI agent link');
-    await writeFile(this.file, JSON.stringify({ port: this.port, token: this.token, pid: process.pid }));
+    await writeSafe(this.file, JSON.stringify({ port: this.port, token: this.token, pid: process.pid }));
     return this.port;
   }
 

@@ -4,6 +4,8 @@ import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 /** Silent install as an update: keeps the taskbar pin and the other shortcuts. */
 export const UPDATE_ARGS = ['/S', '--updated', '--force-run'];
@@ -60,18 +62,9 @@ export class Updater {
     const res = await this.fetch(asset.url, { headers: { 'User-Agent': `Relighted/${this.version}` } });
     if (!res.ok || !res.body) throw new Error(`download failed (${res.status})`);
     const total = Number(res.headers.get('content-length')) || asset.size || 0;
-    let received = 0;
-    const out = createWriteStream(file);
-    const reader = res.body.getReader();
-    let last = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      received += value.length;
-      if (!out.write(Buffer.from(value))) await new Promise((r) => out.once('drain', r));
-      if (Date.now() - last > 150) { last = Date.now(); this.send('update:progress', received, total); }
-    }
-    await new Promise((resolve, reject) => out.end((err) => (err ? reject(err) : resolve())));
+    let received = 0; let last = 0;
+    const count = new Transform({ transform: (chunk, _enc, done) => { received += chunk.length; if (Date.now() - last > 150) { last = Date.now(); this.send('update:progress', received, total); } done(null, chunk); } });
+    await pipeline(Readable.fromWeb(res.body), count, createWriteStream(file)); // a full disk or a cut line ends here, as an error
     this.send('update:progress', received, total);
     if (total && (await stat(file)).size !== total) throw new Error('incomplete download');
     return file;

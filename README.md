@@ -19,6 +19,7 @@ npm install
 npm start          # the app
 npm test           # unit tests
 npm run smoke      # end-to-end self-test (operators, link, editor, MCP)
+                   # RELIGHTED_QUIET=1: the same without a window nor the graphics card
 npm run dist       # Windows installer in dist/
 ```
 
@@ -28,7 +29,7 @@ Reboxed 1.51+ serves its decks, mixer and controller events on `127.0.0.1:47820`
 
 ## Claude Code
 
-Settings › Claude Code shows the exact command, e.g.
+Preferences > AI agent shows the exact command, e.g.
 
 ```
 claude mcp add relighted -s user -e ELECTRON_RUN_AS_NODE=1 -- "C:\…\Relighted.exe" "C:\…\resources\app.asar.unpacked\src\mcp\server.mjs"
@@ -42,3 +43,12 @@ Tools: `get_patch`, `list_operators`, `list_signals`, `add_node`, `set_params`, 
 - `src/renderer/` — editor UI and the WebGL2 engine
 - `src/main/` — windows, Reboxed link, local door for agents, Gemini, licence (Dodo)
 - `src/mcp/server.mjs` — MCP server (stdio, no dependencies)
+
+## 0.6.0
+
+- The interface of Reboxed: top bar, menus, windows, Preferences (always open on General), 8 themes, accents,
+  sizes and animations. By default the look follows Reboxed's; Preferences > Appearance gives Relighted its own.
+- The show (signals, drawing, output) runs in its own worker (`src/renderer/engine/worker.js`): a busy or frozen
+  editor no longer holds it back. A lost graphics context, a stopped engine, an unplugged screen or sound input,
+  Reboxed closed and opened again: each one recovers by itself.
+- Imported pictures and videos show in the output again.

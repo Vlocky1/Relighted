@@ -2,7 +2,7 @@
 // made for client apps). Products: the Relighted lifetime licence, the Reboxed + Relighted pack (its key
 // opens both apps) and the free beta key that registers a tester (it stops at the end of the beta).
 // The state lives in <app folder>/license.json. (Same logic as Reboxed's licence.)
-import { readFile, writeFile } from 'node:fs/promises';
+import { readJson, writeSafe } from './store.js';
 import { licenseStatus, maskKey } from '../shared/license.js';
 import { PRODUCT, betaEnd } from '../shared/product.js';
 
@@ -24,7 +24,7 @@ export class LicenseManager {
   }
 
   async load() {
-    try { this.state = JSON.parse(await readFile(this.file, 'utf8')); } catch { this.state = {}; }
+    this.state = (await readJson(this.file)) ?? {};
     const now = this.now();
     this.state.firstRun ??= now;
     this.state.lastSeen = Math.max(this.state.lastSeen ?? 0, now);
@@ -37,7 +37,7 @@ export class LicenseManager {
     return this.status();
   }
 
-  async save() { await writeFile(this.file, JSON.stringify(this.state, null, 2)); }
+  async save() { await writeSafe(this.file, JSON.stringify(this.state, null, 2), { backup: true }); }
 
   /**
    * Settings published on the website (app-config.json): buy / donate / beta key links (https only), the
@@ -116,7 +116,7 @@ export class LicenseManager {
       if (beta && end && this.now() >= end) { await free(); throw new Error('The open beta is over: this beta key no longer works. Get the lifetime licence.'); }
       return { instanceId: body.id, customer: body.customer?.name || body.customer?.email || null, beta };
     }
-    if (status === 422) throw new Error('This licence is already active on its maximum number of computers (3): free one (Settings > Licence on that computer) or contact reboxed@proton.me');
+    if (status === 422) throw new Error('This licence is already active on its maximum number of computers (3): free one (Preferences > About on that computer) or contact reboxed@proton.me');
     if (status === 403) throw new Error('This licence key is not active (refunded or disabled)');
     if (status === 404) throw new Error('This key was not found: check it, or get one from the links below.');
     throw new Error(`The licence server answered ${status}: try again later`);
