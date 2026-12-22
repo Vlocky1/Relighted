@@ -1,34 +1,56 @@
-// A sound card input analysed for the visuals: level, low / mid / high bands, kick detection.
+// The sound card input chosen in the settings. It is measured in the audio thread (engine/levels-worklet.js)
+// and goes straight to the engine. Unplugged, its values fall to zero; plugged in again, it is taken back.
+import { SILENT } from '../shared/levels.js';
+
 export class AudioIn {
-  constructor() { this.ctx = null; this.an = null; this.stream = null; this.avg = 0; this.kick = 0; }
-
-  async start(deviceId) {
-    this.stop();
-    if (!deviceId) return false;
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    this.ctx = new AudioContext();
-    const src = this.ctx.createMediaStreamSource(this.stream);
-    this.an = this.ctx.createAnalyser(); this.an.fftSize = 2048; this.an.smoothingTimeConstant = 0.6;
-    src.connect(this.an);
-    this.bins = new Float32Array(this.an.frequencyBinCount);
-    this.wave = new Float32Array(this.an.fftSize);
-    return true;
+  /** @param {{port: (p: MessagePort) => void, silent: (v: object) => void, onState?: (s: {on: boolean, lost: boolean}) => void}} o */
+  constructor({ port, silent, onState = () => {} }) {
+    Object.assign(this, { port, silent, onState });
+    this.ctx = null; this.node = null; this.stream = null; this.want = ''; this.lost = false; this.turn = 0;
+    navigator.mediaDevices?.addEventListener('devicechange', () => { if (this.lost) this.take().catch(() => {}); });
   }
 
-  stop() { this.stream?.getTracks().forEach((t) => t.stop()); this.ctx?.close().catch(() => {}); this.ctx = null; this.an = null; this.stream = null; }
+  get on() { return !!this.stream; }
 
-  /** {level, low, mid, high, kick} 0..1, or null when off. */
-  read(dt) {
-    if (!this.an) return null;
-    this.an.getFloatFrequencyData(this.bins);
-    this.an.getFloatTimeDomainData(this.wave);
-    let peak = 0; for (const x of this.wave) peak = Math.max(peak, Math.abs(x));
-    const hz = this.ctx.sampleRate / this.an.fftSize;
-    const band = (a, b) => { let s = 0; let n = 0; for (let i = Math.floor(a / hz); i <= Math.ceil(b / hz) && i < this.bins.length; i++) { s += 10 ** (this.bins[i] / 20); n++; } return n ? s / n : 0; };
-    const norm = (x) => Math.max(0, Math.min(1, (20 * Math.log10(x + 1e-9) + 70) / 60));
-    const low = norm(band(30, 150)); const mid = norm(band(300, 2500)); const high = norm(band(5000, 14000));
-    this.avg = this.avg * 0.96 + low * 0.04;
-    this.kick = low > this.avg * 1.35 && low > 0.35 ? 1 : this.kick * Math.exp(-dt / 0.12);
-    return { level: Math.min(1, peak), low, mid, high, kick: this.kick };
+  /** Listen to a device ('' = nothing). */
+  async start(deviceId) { this.want = deviceId || ''; this.lost = false; await this.take(); return this.on; }
+
+  async take() {
+    const turn = ++this.turn;
+    this.drop();
+    if (!this.want) { this.say(); return; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: this.want }, echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); } catch (err) { if (turn === this.turn) { this.lost = true; this.say(); } throw err; }
+    if (turn !== this.turn) { stream.getTracks().forEach((t) => t.stop()); return; }
+    this.stream = stream;
+    // no speaker needed: unplugging the headphones does not stop the visuals
+    try { this.ctx = new AudioContext({ sinkId: { type: 'none' } }); } catch { this.ctx = new AudioContext(); }
+    const ctx = this.ctx;
+    await ctx.audioWorklet.addModule('engine/levels-worklet.js');
+    if (turn !== this.turn) return;
+    this.node = new AudioWorkletNode(ctx, 'relighted-levels', { numberOfInputs: 1, numberOfOutputs: 1 });
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    ctx.createMediaStreamSource(stream).connect(this.node).connect(mute).connect(ctx.destination);
+    ctx.onstatechange = () => { if (ctx.state === 'suspended') ctx.resume().catch(() => {}); };
+    stream.getAudioTracks()[0].onended = () => { if (turn !== this.turn) return; this.lost = true; this.drop(); this.say(); };
+    this.lost = false;
+    this.wire(); this.say();
   }
+
+  /** (Again) a direct line to the engine: at the start, and each time the engine starts again. */
+  wire() {
+    if (!this.node) return;
+    const { port1, port2 } = new MessageChannel();
+    this.node.port.postMessage({ port: port1 }, [port1]);
+    this.port(port2);
+  }
+
+  drop() {
+    this.stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    if (this.ctx) { this.ctx.onstatechange = null; this.ctx.close().catch(() => {}); }
+    this.ctx = null; this.node = null; this.stream = null;
+    this.silent(SILENT);
+  }
+
+  say() { this.onState({ on: this.on, lost: this.lost }); }
 }

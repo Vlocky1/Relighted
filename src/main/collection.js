@@ -9,6 +9,7 @@ import { basename, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { gunzip, gzip } from 'node:zlib';
 import { promisify } from 'node:util';
+import { writeSafe } from './store.js';
 import { cleanThumb, contentKey, freeName, MEDIA_EXT, mediaOf, patchFields, renameMedia, safeName } from '../shared/collection.js';
 
 const MAGIC = 'RLTD0001';
@@ -64,7 +65,7 @@ export class Collection {
     const n = safeName(to); const p = await this.read(from);
     if (n === from) return n;
     if ((await this.names()).some((x) => same(x, n) && !same(x, from))) throw new Error(`“${n}” is already in the collection`);
-    await writeFile(join(this.dir, `${from}.json`), JSON.stringify({ ...p, name: n }, null, 1));
+    await writeSafe(join(this.dir, `${from}.json`), JSON.stringify({ ...p, name: n }, null, 1));
     await rename(join(this.dir, `${from}.json`), join(this.dir, `${n}.json`));
     return n;
   }

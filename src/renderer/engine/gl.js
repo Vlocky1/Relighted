@@ -1,40 +1,74 @@
-// WebGL2 engine: renders a patch node by node, each into its own texture, then the output node
-// onto the canvas. Parameters that follow a signal are computed every frame.
+// WebGL2 engine: renders a patch node by node, each into its own texture. It lives in the engine's worker
+// (worker.js) and never touches the page: the show goes on whatever the editor is doing.
+// Nothing here waits: shaders compile in the background, pictures arrive a slice per frame, and a new
+// patch takes the screen once everything it shows is ready (until then the one before goes on).
 import { fragmentFor } from '../../shared/ops.js';
-import { renderOrder, resolveBypass } from '../../shared/patch.js';
+import { renderOrder } from '../../shared/patch.js';
+import { Sources } from './sources.js';
 
 const VERT = `#version 300 es
 in vec2 aPos; out vec2 vUv;
 void main() { vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
 
+// four taps around the middle of the pixel: the small copies (previews, monitor) do not shimmer
 const COPY = `#version 300 es
-precision highp float; in vec2 vUv; out vec4 outColor; uniform sampler2D uTex;
-void main() { outColor = vec4(texture(uTex, vUv).rgb, 1.0); }`;
+precision highp float; in vec2 vUv; out vec4 outColor; uniform sampler2D uTex; uniform vec2 uTap;
+void main() {
+  vec3 c = texture(uTex, vUv + uTap).rgb + texture(uTex, vUv - uTap).rgb + texture(uTex, vUv + vec2(uTap.x, -uTap.y)).rgb + texture(uTex, vUv - vec2(uTap.x, -uTap.y)).rgb;
+  outColor = vec4(c * 0.25, 1.0);
+}`;
 
-const FONTS = { sans: 'Inter, Segoe UI, sans-serif', serif: 'Georgia, serif', mono: 'Consolas, monospace', display: 'Impact, Haettenschweiler, sans-serif' };
+const HOLD = 4;            // seconds a new patch may take to get ready before it is shown as it is
+const PROGRAMS = 160;      // compiled shaders kept
+const PENDING = 2;         // frames the graphics card may be late before one is skipped
 
 export class Engine {
-  constructor(canvas, ops, { width = 1280, height = 720 } = {}) {
+  /**
+   * @param {OffscreenCanvas} canvas
+   * @param {object} ops the operator catalogue
+   * @param {{width?: number, height?: number, make: Function, media: Function, url: Function}} o see Sources
+   */
+  constructor(canvas, ops, { width = 1280, height = 720, make, media, url }) {
     this.canvas = canvas; this.ops = ops;
-    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: false });
+    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL2 is not available on this computer');
     this.gl = gl;
-    this.programs = new Map(); // key -> {prog, loc: Map, error}
-    this.targets = new Map();  // nodeId -> {a:{tex,fbo}, b?:{tex,fbo}, flip}
-    this.sources = new Map();  // nodeId -> {tex, key, img?}
-    this.errors = new Map();   // nodeId -> compile error text
-    this.resolveAsset = (name) => name;
+    this.now = 0; this.frame = 0;
+    this.errors = new Map();    // node id -> why it shows nothing of its own
+    this.last = new Map();      // node id -> the values its knobs had when it was last drawn
+    this.plan = null; this.next = null; this.heldSince = null;
+    this.banned = new Set();    // shader codes that stopped the graphics card
+    this.sources = new Sources(this, { make, media, url });
+    this.w = Math.max(64, Math.min(3840, width | 0)); this.h = Math.max(64, Math.min(2160, height | 0));
+    this.setup();
+  }
+
+  /** Everything that lives on the graphics card (made again when it comes back after a loss). */
+  setup() {
+    const { gl } = this;
+    this.programs = new Map();  // key -> program
+    this.targets = new Map();   // node id -> {a: {tex, fbo}, b?: {tex, fbo}, frame}
+    this.fences = []; this.bound = []; this.unit = -1;
+    this.parallel = gl.getExtension('KHR_parallel_shader_compile');
+    this.timer = gl.getExtension('EXT_disjoint_timer_query_webgl2'); this.queries = []; this.timing = null; this.ms = null;
+    this.maxSize = Math.min(4096, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096);
+    this.canvas.width = this.w; this.canvas.height = this.h;
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    this.vao = gl.createVertexArray();
-    gl.bindVertexArray(this.vao);
+    gl.bindVertexArray(gl.createVertexArray());
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    this.blank = this.makeTex(1, 1, new Uint8Array([0, 0, 0, 0]));
-    this.copy = this.build(COPY).prog;
-    this.resize(width, height);
+    this.vert = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(this.vert, VERT); gl.compileShader(this.vert);
+    this.blank = this.makeTex(1, 1);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    this.copy = this.build(COPY); this.poll(this.copy, true);
+    this.tap = gl.getUniformLocation(this.copy.prog, 'uTap');
+    this.plan &&= this.planOf(this.plan.patch); this.next &&= this.planOf(this.next.patch);
   }
+
+  /** The graphics card is back: textures and shaders are made again, the patch goes on. */
+  restored() { this.sources.lost(); this.setup(); }
 
   resize(w, h) {
     this.w = Math.max(64, Math.min(3840, w | 0)); this.h = Math.max(64, Math.min(2160, h | 0));
@@ -43,10 +77,24 @@ export class Engine {
     this.targets.clear();
   }
 
-  makeTex(w, h, data = null) {
-    const gl = this.gl; const t = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  // ------------------------------------------------------------------ textures
+  bindTex(unit, tex) {
+    if (this.bound[unit] === tex) return;
+    const { gl } = this;
+    if (this.unit !== unit) { gl.activeTexture(gl.TEXTURE0 + unit); this.unit = unit; }
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    this.bound[unit] = tex;
+  }
+
+  /** Make a texture the one written to, on a unit of its own (the drawing's bindings stay as they are). */
+  edit(tex) { this.bindTex(5, tex); if (this.unit !== 5) { this.gl.activeTexture(this.gl.TEXTURE5); this.unit = 5; } }
+
+  freeTex(tex) { this.gl.deleteTexture(tex); this.bound.forEach((t, i) => { if (t === tex) this.bound[i] = null; }); }
+
+  makeTex(w, h) {
+    const { gl } = this; const t = gl.createTexture();
+    this.edit(t);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -55,300 +103,251 @@ export class Engine {
   }
 
   makeTarget() {
-    const gl = this.gl; const tex = this.makeTex(this.w, this.h);
-    const fbo = gl.createFramebuffer();
+    const { gl } = this; const tex = this.makeTex(this.w, this.h); const fbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     return { tex, fbo };
   }
 
-  freeTarget(t) {
-    const gl = this.gl;
-    for (const s of [t.a, t.b]) if (s) { gl.deleteTexture(s.tex); gl.deleteFramebuffer(s.fbo); }
-  }
+  freeTarget(t) { for (const s of [t.a, t.b]) if (s) { this.freeTex(s.tex); this.gl.deleteFramebuffer(s.fbo); } }
 
-  /** Compile a fragment shader; returns {prog, loc, error}. */
-  build(frag) {
-    const gl = this.gl;
-    const sh = (type, src) => {
-      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const e = gl.getShaderInfoLog(s); gl.deleteShader(s); throw new Error(e || 'shader error'); }
-      return s;
-    };
-    try {
-      const prog = gl.createProgram();
-      gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT));
-      gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, frag));
-      gl.bindAttribLocation(prog, 0, 'aPos');
-      gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'link error');
-      return { prog, loc: new Map(), error: null };
-    } catch (err) {
-      return { prog: null, loc: new Map(), error: cleanError(String(err.message ?? err)) };
-    }
-  }
-
-  programFor(node) {
-    const def = this.ops[node.op];
-    const key = def.custom ? `${node.op}:${node.code}` : node.op;
-    let p = this.programs.get(key);
-    if (!p) {
-      p = this.build(fragmentFor(def, node.code));
-      this.programs.set(key, p);
-      if (this.programs.size > 300) this.programs.delete(this.programs.keys().next().value);
-    }
-    if (p.error) this.errors.set(node.id, p.error); else this.errors.delete(node.id);
-    return p;
-  }
-
-  /** Try a piece of shader code for a custom node: null when it compiles, else the error. */
-  check(op, code) {
-    const def = this.ops[op];
-    const p = this.build(fragmentFor(def, code));
-    if (p.prog) this.gl.deleteProgram(p.prog);
-    return p.error;
-  }
-
-  uni(p, name) {
-    let l = p.loc.get(name);
-    if (l === undefined) { l = this.gl.getUniformLocation(p.prog, name); p.loc.set(name, l); }
-    return l;
-  }
-
-  needsPrev(node) {
-    return !!this.ops[node.op]?.usesPrev || (this.ops[node.op]?.custom && /uPrev/.test(node.code ?? ''));
-  }
-
-  target(node) {
-    let t = this.targets.get(node.id);
-    const prev = this.needsPrev(node);
+  target(id, prev) {
+    let t = this.targets.get(id);
     if (t && !!t.b !== prev) { this.freeTarget(t); t = null; }
-    if (!t) { t = { a: this.makeTarget(), b: prev ? this.makeTarget() : null }; this.targets.set(node.id, t); }
+    if (!t) { t = { a: this.makeTarget(), b: prev ? this.makeTarget() : null, frame: -1 }; this.targets.set(id, t); }
     return t;
   }
 
   /** The texture a node shows right now. */
-  texOf(id) { const t = this.targets.get(id); return t ? t.a.tex : null; }
+  texOf(id) { return this.targets.get(id)?.a.tex ?? null; }
 
-  /** What a node shows in the patch (a bypassed node shows its first input). */
-  shown(patch, id) { return resolveBypass(patch, id); }
-
-  /** Stop a video / camera source and free its texture. */
-  dropSource(id) {
-    const s = this.sources.get(id); if (!s) return;
-    if (s.video) { try { s.video.pause(); s.video.removeAttribute('src'); s.video.srcObject = null; s.video.load(); } catch { /* gone */ } }
-    s.stream?.getTracks().forEach((t) => t.stop());
-    this.gl.deleteTexture(s.tex);
-    this.sources.delete(id);
+  // ------------------------------------------------------------------ shaders
+  /** Start compiling; the driver works in the background when it can. */
+  build(frag, def = null, code = '') {
+    const { gl } = this;
+    const fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, frag); gl.compileShader(fs);
+    const prog = gl.createProgram();
+    gl.attachShader(prog, this.vert); gl.attachShader(prog, fs);
+    gl.bindAttribLocation(prog, 0, 'aPos');
+    gl.linkProgram(prog);
+    return { prog, fs, def, code, ready: false, error: null, used: this.now, prev: !!def?.usesPrev || (!!def?.custom && /uPrev/.test(code)) };
   }
 
-  /** A moving picture (video file or camera) drawn into the node's texture when it has a new frame. */
-  movingTex(s, params) {
-    const v = s.video;
-    if (!v || v.readyState < 2 || !v.videoWidth) return s.tex;
-    const stamp = `${v.currentTime}:${params.fit}:${this.w}`;
-    if (s.stamp === stamp && !s.live) return s.tex;
-    s.stamp = stamp;
-    s.canvas ??= document.createElement('canvas');
-    this.upload(s.tex, this.fit(v, params.fit, s.canvas, v.videoWidth, v.videoHeight));
-    return s.tex;
+  /** Is it done? Asks without waiting (`wait`: does wait). */
+  poll(p, wait = false) {
+    if (p.ready) return true;
+    const { gl } = this;
+    if (gl.isContextLost()) return false;
+    if (!wait && this.parallel && !gl.getProgramParameter(p.prog, this.parallel.COMPLETION_STATUS_KHR)) return false;
+    if (gl.getProgramParameter(p.prog, gl.LINK_STATUS)) {
+      const at = (n) => gl.getUniformLocation(p.prog, n);
+      gl.useProgram(p.prog);
+      // inputs 0–3 and the last frame always come from the same texture units
+      for (let i = 0; i < 4; i++) { const l = at(`uIn${i}`); if (l) gl.uniform1i(l, i); }
+      const prev = at('uPrev'); if (prev) gl.uniform1i(prev, 4);
+      Object.assign(p, { res: at('uRes'), time: at('uTime'), fit: at('uFit'), has: [0, 1, 2, 3].map((i) => at(`uHas${i}`)), knobs: (p.def?.params ?? []).map((k) => at(`p_${k.id}`)) });
+    } else {
+      if (gl.isContextLost()) return false;
+      p.error = cleanError(gl.getShaderInfoLog(p.fs) || gl.getProgramInfoLog(p.prog) || 'link error');
+      gl.deleteProgram(p.prog); p.prog = null;
+    }
+    gl.deleteShader(p.fs); p.fs = null; p.ready = true;
+    return true;
   }
 
-  /** Canvas-made images for Text / Image nodes. */
-  sourceTex(node, params) {
-    const def = this.ops[node.op];
-    let s = this.sources.get(node.id);
-    if (def.source === 'text') {
-      const key = JSON.stringify([params.text, params.size, params.font, params.x, params.y, this.w, this.h]);
-      if (s?.key === key) return s.tex;
-      const c = (this.textCanvas ??= document.createElement('canvas'));
-      c.width = this.w; c.height = this.h;
-      const g = c.getContext('2d');
-      g.clearRect(0, 0, c.width, c.height);
-      g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.font = `700 ${Math.round(params.size * this.h)}px ${FONTS[params.font] ?? FONTS.sans}`;
-      const lines = String(params.text ?? '').split('\n');
-      const lh = params.size * this.h * 1.1;
-      lines.forEach((l, i) => g.fillText(l, this.w * (0.5 + params.x * 0.5), this.h * (0.5 - params.y * 0.5) + (i - (lines.length - 1) / 2) * lh));
-      if (!s) { s = { tex: this.makeTex(1, 1) }; this.sources.set(node.id, s); }
-      this.upload(s.tex, c); s.key = key;
-      return s.tex;
+  program(op, code) {
+    const def = this.ops[op]; const src = def.custom ? String(code ?? def.template) : '';
+    const key = def.custom ? `${op}:${src}` : op;
+    let p = this.programs.get(key);
+    if (!p) {
+      p = this.build(fragmentFor(def, src), def, src);
+      this.programs.set(key, p);
+      if (this.programs.size > PROGRAMS) this.forget();
     }
-    if (def.source === 'image') {
-      const file = params.file || '';
-      if (!s || s.file !== file) {
-        if (!s) { s = { tex: this.makeTex(1, 1, new Uint8Array([0, 0, 0, 0])) }; this.sources.set(node.id, s); }
-        s.file = file; s.ready = false;
-        if (file) {
-          const img = new Image();
-          img.onload = () => { if (s.file === file) { this.upload(s.tex, this.fit(img, params.fit)); s.ready = true; s.fitKey = params.fit; s.img = img; } };
-          img.src = this.resolveAsset(file);
-        }
-      } else if (s.img && s.fitKey !== params.fit) { this.upload(s.tex, this.fit(s.img, params.fit)); s.fitKey = params.fit; }
-      return s.tex;
+    p.used = this.now;
+    return p;
+  }
+
+  /** Let go of the shaders nobody used for the longest time. */
+  forget() {
+    const inUse = new Set([this.plan, this.next].flatMap((x) => [...(x?.nodes.values() ?? [])].map((s) => s.program)));
+    const old = [...this.programs.entries()].filter(([, p]) => p.ready && !inUse.has(p) && this.now - p.used > 30).sort((a, b) => a[1].used - b[1].used);
+    for (const [key, p] of old.slice(0, this.programs.size - PROGRAMS + 20)) { if (p.prog) this.gl.deleteProgram(p.prog); this.programs.delete(key); }
+  }
+
+  /** Does this code compile? null when it does, else the error. It stays ready to use. */
+  async check(op, code) {
+    const p = this.program(op, code);
+    for (let i = 0; i < 1500 && !this.poll(p); i++) await new Promise((r) => setTimeout(r, 10));
+    if (p.ready) return p.error;
+    return this.gl.isContextLost() ? 'The graphics card is restarting: try again in a moment' : null;
+  }
+
+  // ------------------------------------------------------------------ patches
+  /** What a patch needs, worked out once: its nodes with their shaders, and the order to draw them for each one. */
+  planOf(patch) {
+    const nodes = new Map();
+    for (const n of Object.values(patch.nodes)) {
+      const def = this.ops[n.op]; if (!def || def.kind === 'signal') continue;
+      const source = def.source && !n.bypass ? def.source : null;
+      nodes.set(n.id, { id: n.id, node: n, def, source, program: null, still: !['size', 'x', 'y'].some((k) => n.binds?.[k]), through: !!n.bypass && def.inputs > 0, values: {} });
     }
-    if (def.source === 'video') {
-      const file = params.file || '';
-      if (s && s.file !== file) { this.dropSource(node.id); s = null; }
-      if (!s) {
-        s = { tex: this.makeTex(1, 1, new Uint8Array([0, 0, 0, 0])), file };
-        this.sources.set(node.id, s);
-        if (file) {
-          const v = document.createElement('video');
-          Object.assign(v, { muted: true, loop: true, playsInline: true, crossOrigin: 'anonymous', src: this.resolveAsset(file) });
-          v.play().catch(() => {});
-          s.video = v;
-        }
-      }
-      if (s.video) {
-        const sp = Math.max(0, Math.min(4, params.speed ?? 1));
-        if (sp < 0.05) { if (!s.video.paused) s.video.pause(); }
-        else { if (Math.abs(s.video.playbackRate - sp) > 0.01) s.video.playbackRate = sp; if (s.video.paused) s.video.play().catch(() => {}); }
-      }
-      return this.movingTex(s, params);
+    return { patch, nodes, chains: new Map() };
+  }
+
+  chain(plan, root) {
+    let c = plan.chains.get(root);
+    if (!c) {
+      c = renderOrder(plan.patch, root, this.ops).map((id) => plan.nodes.get(id)).filter((s) => s && !s.through);
+      for (const s of c) s.program ??= this.program(s.node.op, s.node.code);
+      plan.chains.set(root, c);
     }
-    if (def.source === 'camera') {
-      const dev = params.device || '';
-      if (s && s.device !== dev) { this.dropSource(node.id); s = null; }
-      if (!s) {
-        s = { tex: this.makeTex(1, 1, new Uint8Array([0, 0, 0, 0])), device: dev, live: true };
-        this.sources.set(node.id, s);
-        navigator.mediaDevices?.getUserMedia({ video: dev ? { deviceId: { exact: dev } } : { width: 1280, height: 720 }, audio: false }).then((stream) => {
-          if (this.sources.get(node.id) !== s) { stream.getTracks().forEach((t) => t.stop()); return; }
-          const v = document.createElement('video');
-          Object.assign(v, { muted: true, playsInline: true, srcObject: stream });
-          v.play().catch(() => {});
-          s.video = v; s.stream = stream;
-        }).catch((err) => { s.error = String(err.message ?? err); this.errors.set(node.id, `Camera: ${s.error}`); });
-      }
-      return this.movingTex(s, params);
+    return c;
+  }
+
+  /** The node whose picture `id` really shows: a bypassed node, or one whose code cannot run, lets its first input through. */
+  shown(id, plan = this.plan) {
+    for (let i = 0; i < 64 && id; i++) {
+      const s = plan?.nodes.get(id); if (!s) return null;
+      if (!s.through && !s.program?.error && !this.banned.has(s.program?.code || null)) return id;
+      id = s.node.inputs[0] ?? null;
     }
     return null;
   }
 
-  fit(img, mode, c = document.createElement('canvas'), iw = img.width, ih = img.height) {
-    if (c.width !== this.w) c.width = this.w;
-    if (c.height !== this.h) c.height = this.h;
-    const g = c.getContext('2d');
-    g.clearRect(0, 0, this.w, this.h);
-    const r = mode === 'stretch' ? null : (mode === 'contain' ? Math.min : Math.max)(this.w / iw, this.h / ih);
-    if (!r) g.drawImage(img, 0, 0, this.w, this.h);
-    else { const w = iw * r; const h = ih * r; g.drawImage(img, (this.w - w) / 2, (this.h - h) / 2, w, h); }
-    return c;
+  /** The patch changed: it takes the screen now when it is ready, else as soon as it is. */
+  setPatch(patch) { this.next = this.planOf(patch); this.heldSince ??= this.now; this.settle(); }
+
+  settle() {
+    const n = this.next; if (!n) return false;
+    if (n.patch.output) {
+      let ready = true;
+      for (const s of this.chain(n, n.patch.output)) {
+        s.program.used = this.now;
+        if (!this.poll(s.program)) ready = false;
+        if (s.source && !this.sources.ready(s.id, s.source, s.node.params, s.still)) ready = false;
+      }
+      if (!ready && this.plan && this.now - this.heldSince < HOLD) return false;
+    }
+    const before = this.plan;
+    this.plan = n; this.next = null; this.heldSince = null;
+    if (before) for (const [id, t] of this.targets) if (!n.nodes.has(id)) { this.freeTarget(t); this.targets.delete(id); }
+    for (const m of [this.errors, this.last]) for (const id of m.keys()) if (!n.nodes.has(id)) m.delete(id);
+    return true;
   }
 
-  upload(tex, canvas) {
-    const gl = this.gl;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-  }
-
-  /** Values of a node's params this frame (signals applied). */
-  valuesOf(node, signals) {
-    const def = this.ops[node.op]; const out = {};
+  // ------------------------------------------------------------------ drawing
+  /** Values of a node's knobs this frame (signals applied). */
+  valuesOf(s, signals) {
+    const { node, def, values } = s; const binds = node.binds ?? {};
     for (const p of def.params ?? []) {
-      const base = node.params[p.id] ?? p.default;
-      const b = node.binds?.[p.id];
-      out[p.id] = b && signals ? signals.apply(`${node.id}.${p.id}`, base, b, p) : base;
+      const base = node.params[p.id] ?? p.default; const b = binds[p.id];
+      values[p.id] = b && signals ? signals.apply(`${node.id}.${p.id}`, base, b, p) : base;
     }
-    return out;
+    return values;
   }
 
-  /** Draw every node the output needs (plus `extra` nodes, e.g. selected previews). */
-  render(patch, signals, time, extra = []) {
-    const gl = this.gl;
-    const order = renderOrder(patch, patch.output, this.ops);
-    for (const id of extra) for (const x of renderOrder(patch, id, this.ops)) if (!order.includes(x)) order.push(x);
-    for (const id of [...this.targets.keys()]) if (!patch.nodes[id]) { this.freeTarget(this.targets.get(id)); this.targets.delete(id); this.errors.delete(id); }
-    for (const id of [...this.sources.keys()]) if (!patch.nodes[id] || !this.ops[patch.nodes[id].op]?.source) this.dropSource(id);
-    gl.bindVertexArray(this.vao);
+  begin(now) { this.now = now; this.frame++; this.sources.send(); if (this.frame % 240 === 0) { this.sources.sweep(); this.tidy(); } }
+
+  /** Pictures of nodes nobody has looked at for a while give their memory back. */
+  tidy() { for (const [id, t] of this.targets) if (this.frame - t.frame > 900) { this.freeTarget(t); this.targets.delete(id); } }
+
+  /** Draw what `root` needs (each node once per frame). */
+  render(root, signals, time) {
+    if (!this.plan || !root) return;
+    const { gl } = this;
     gl.viewport(0, 0, this.w, this.h);
-    this.last = {};
-    for (const id of order) {
-      const node = patch.nodes[id];
-      const def = this.ops[node.op];
-      if (def.kind === 'signal') continue; // numbers, evaluated by the app
-      if (node.bypass && def.inputs) continue; // shows its first input instead
-      const p = this.programFor(node);
-      const t = this.target(node);
-      if (!p.prog) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.a.fbo); gl.clearColor(0.25, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); continue; }
-      if (t.b) { const x = t.a; t.a = t.b; t.b = x; } // last frame becomes uPrev
-      gl.bindFramebuffer(gl.FRAMEBUFFER, t.a.fbo);
-      gl.useProgram(p.prog);
-      gl.uniform2f(this.uni(p, 'uRes'), this.w, this.h);
-      gl.uniform1f(this.uni(p, 'uTime'), time);
-      const vals = this.valuesOf(node, signals);
-      this.last[id] = vals;
-      for (const pd of def.params ?? []) {
-        const l = this.uni(p, `p_${pd.id}`); if (l === null) continue;
-        const v = vals[pd.id];
-        if (pd.type === 'color') gl.uniform3f(l, v[0], v[1], v[2]);
-        else if (pd.type === 'choice') gl.uniform1f(l, Math.max(0, pd.options.indexOf(v)));
-        else if (pd.type !== 'text') gl.uniform1f(l, v);
-      }
-      for (let i = 0; i < 4; i++) {
-        let tex = null;
-        if (i === 3 && def.source) { tex = this.sourceTex(node, vals); if (def.source !== 'camera' || !this.sources.get(id)?.error) this.errors.delete(id); if (this.sources.get(id)?.error) this.errors.set(id, `Camera: ${this.sources.get(id).error}`); }
-        else { const src = resolveBypass(patch, node.inputs[i]); tex = src && src !== id ? this.texOf(src) : null; }
-        gl.activeTexture(gl.TEXTURE0 + i);
-        gl.bindTexture(gl.TEXTURE_2D, tex ?? this.blank);
-        gl.uniform1i(this.uni(p, `uIn${i}`), i);
-        gl.uniform1f(this.uni(p, `uHas${i}`), tex ? 1 : 0);
-      }
-      gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, t.b ? t.b.tex : this.blank);
-      gl.uniform1i(this.uni(p, 'uPrev'), 4);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-    }
-    return order;
+    // a node that cannot be drawn is marked and skipped: it never stops the others
+    for (const s of this.chain(this.plan, root)) { try { this.draw(s, signals, time); } catch (err) { this.errors.set(s.id, String(err?.message ?? err)); } }
   }
 
-  /** Show a node's image on the canvas (whole canvas, or the bottom-left w×h corner). */
-  present(id, w = this.w, h = this.h) {
-    const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, w, h);
-    gl.useProgram(this.copy);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, (id && this.texOf(id)) || this.blank);
-    gl.uniform1i(gl.getUniformLocation(this.copy, 'uTex'), 0);
-    gl.bindVertexArray(this.vao);
+  draw(s, signals, time) {
+    const { gl } = this; const p = s.program; const { id, def, node } = s;
+    p.used = this.now;
+    if (!this.poll(p)) return; // still compiling: it keeps its last picture
+    if (p.error || this.banned.has(p.code || null)) { this.errors.set(id, p.error ?? 'This shader stops the graphics card: it is skipped until its code changes'); return; }
+    const t = this.target(id, p.prev);
+    if (t.frame === this.frame) return;
+    t.frame = this.frame;
+    if (t.b) { const x = t.a; t.a = t.b; t.b = x; } // the last frame becomes uPrev
+    const v = this.valuesOf(s, signals);
+    this.last.set(id, v);
+    let pic = null;
+    if (s.source) { pic = this.sources.use(id, s.source, v, s.still); if (pic?.error) this.errors.set(id, pic.error); else this.errors.delete(id); } else this.errors.delete(id);
+    for (let i = 0; i < 4; i++) {
+      const from = i < node.inputs.length ? this.shown(node.inputs[i]) : null;
+      const tex = i === 3 && s.source ? pic?.tex ?? null : from && from !== id ? this.texOf(from) : null;
+      this.bindTex(i, tex ?? this.blank);
+      s[i] = tex ? 1 : 0;
+    }
+    this.bindTex(4, t.b ? t.b.tex : this.blank);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.a.fbo);
+    gl.useProgram(p.prog);
+    if (p.res) gl.uniform2f(p.res, this.w, this.h);
+    if (p.time) gl.uniform1f(p.time, time);
+    for (let i = 0; i < 4; i++) if (p.has[i]) gl.uniform1f(p.has[i], s[i]);
+    if (p.fit) { const f = pic?.fit ?? [1, 1, 0, 0]; gl.uniform4f(p.fit, f[0], f[1], f[2], f[3]); }
+    const params = def.params ?? [];
+    for (let i = 0; i < params.length; i++) {
+      const l = p.knobs[i]; if (!l) continue;
+      const k = params[i]; const x = v[k.id];
+      if (k.type === 'color') gl.uniform3f(l, x[0], x[1], x[2]);
+      else if (k.type === 'choice') gl.uniform1f(l, Math.max(0, k.options.indexOf(x)));
+      else gl.uniform1f(l, x);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  /** Copy a node's image into a small 2D canvas (node previews). */
-  preview(id, ctx) {
-    const w = ctx.canvas.width; const h = ctx.canvas.height;
-    this.present(id, w, h);
-    ctx.drawImage(this.canvas, 0, this.h - h, w, h, 0, 0, w, h);
+  /** Put a node's picture on the canvas (whole, or its bottom-left w × h corner). No node: black. */
+  present(id, w = this.w, h = this.h) {
+    const { gl } = this; const shown = id ? this.shown(id) : null;
+    this.bindTex(0, (shown && this.texOf(shown)) || this.blank);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    gl.useProgram(this.copy.prog);
+    gl.uniform2f(this.tap, w < this.w ? 0.25 / w : 0, h < this.h ? 0.25 / h : 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  /** Average colour + pixels of a node (tests, screenshots). */
+  // ------------------------------------------------------------------ keeping time
+  /** Is the graphics card still busy with the frames before? Then this one is skipped instead of piling up. */
+  late(now) {
+    const { gl } = this;
+    while (this.fences.length && (gl.getSyncParameter(this.fences[0].sync, gl.SYNC_STATUS) === gl.SIGNALED || now - this.fences[0].at > 1)) gl.deleteSync(this.fences.shift().sync);
+    return this.fences.length >= PENDING;
+  }
+
+  /** How long the graphics card works on a frame, measured on one frame at a time. */
+  clockStart() {
+    const { gl, timer } = this; if (!timer || this.timing) return;
+    this.timing = gl.createQuery(); gl.beginQuery(timer.TIME_ELAPSED_EXT, this.timing); this.timingOpen = true;
+  }
+
+  end() {
+    const { gl, timer } = this;
+    if (this.timingOpen) { gl.endQuery(timer.TIME_ELAPSED_EXT); this.timingOpen = false; } else if (this.timing && gl.getQueryParameter(this.timing, gl.QUERY_RESULT_AVAILABLE)) {
+      if (!gl.getParameter(timer.GPU_DISJOINT_EXT)) { const ms = gl.getQueryParameter(this.timing, gl.QUERY_RESULT) / 1e6; this.ms = this.ms === null ? ms : this.ms * 0.8 + ms * 0.2; }
+      gl.deleteQuery(this.timing); this.timing = null;
+    }
+    this.fences.push({ sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), at: this.now });
+    gl.flush();
+  }
+
+  // ------------------------------------------------------------------ looking at a picture
+  /** Average colour of a node (the self-test). */
   read(id, w = 64, h = 36) {
-    const gl = this.gl;
+    const { gl } = this;
     this.present(id, w, h);
     const px = new Uint8Array(w * h * 4);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    let r = 0; let g = 0; let b = 0;
-    for (let i = 0; i < px.length; i += 4) { r += px[i]; g += px[i + 1]; b += px[i + 2]; }
-    const n = w * h;
-    return { mean: [r / n, g / n, b / n], px, w, h };
-  }
-
-  /** PNG of a node at the engine size (for the AI agent). */
-  snapshot(id, maxW = 640) {
-    const w = Math.min(maxW, this.w); const h = Math.round(w * this.h / this.w);
-    this.present(id, w, h);
-    const c = document.createElement('canvas'); c.width = w; c.height = h;
-    c.getContext('2d').drawImage(this.canvas, 0, this.h - h, w, h, 0, 0, w, h);
-    return c.toDataURL('image/png');
+    const sum = [0, 0, 0];
+    for (let i = 0; i < px.length; i += 4) { sum[0] += px[i]; sum[1] += px[i + 1]; sum[2] += px[i + 2]; }
+    return { mean: sum.map((x) => x / (w * h)), px, w, h };
   }
 }
 
-/** Shader errors with line numbers of the user's own code (the header is hidden). */
+/** Shader errors, short enough to read. */
 export function cleanError(msg) {
   return msg.split('\n').filter(Boolean).slice(0, 6).join('\n').slice(0, 600);
 }

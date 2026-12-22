@@ -40,6 +40,14 @@ vec2 aspect(vec2 uv) { return (uv - 0.5) * vec2(uRes.x / uRes.y, 1.0); }
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 `;
 
+/** Nodes that show a picture (text, image, video, camera): `src(uv)` is that picture, placed in the frame by the engine. */
+const SOURCE_HEADER = `uniform vec4 uFit;
+vec4 src(vec2 uv) {
+  vec2 q = uv * uFit.xy + uFit.zw;
+  if (q.x < -1e-4 || q.y < -1e-4 || q.x > 1.0001 || q.y > 1.0001) return vec4(0.0);
+  return texture(uIn3, q);
+}`;
+
 const f = (id, label, min, max, def, extra = {}) => ({ id, label, type: 'float', min, max, default: def, ...extra });
 const color = (id, label, def) => ({ id, label, type: 'color', default: def });
 const choice = (id, label, options, def = options[0]) => ({ id, label, type: 'choice', options, default: def });
@@ -137,13 +145,13 @@ vec4 fx(vec2 uv) {
 }` },
   text: { label: 'Text', group: 'Make', inputs: 0, source: 'text',
     params: [{ id: 'text', label: 'Text', type: 'text', default: 'RELIGHTED' }, f('size', 'Size', 0.05, 1, 0.22), choice('font', 'Font', ['sans', 'serif', 'mono', 'display']), color('color', 'Colour', [1, 1, 1]), f('x', 'X', -1, 1, 0), f('y', 'Y', -1, 1, 0)],
-    frag: 'vec4 fx(vec2 uv) { vec4 t = texture(uIn3, uv); return vec4(p_color * t.a, t.a); }' },
+    frag: 'vec4 fx(vec2 uv) { float a = src(uv).r; return vec4(p_color * a, a); }' },
   image: { label: 'Image', group: 'Make', inputs: 0, source: 'image',
     params: [{ id: 'file', label: 'Image', type: 'text', default: '' }, choice('fit', 'Fit', ['cover', 'contain', 'stretch']), f('zoom', 'Zoom', 0.1, 4, 1)],
     frag: `vec4 fx(vec2 uv) {
   vec2 q = (uv - 0.5) / p_zoom + 0.5;
   if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return vec4(0.0);
-  return texture(uIn3, q);
+  return src(q);
 }` },
   pattern: { label: 'Pattern', group: 'Make', inputs: 0,
     params: [choice('kind', 'Pattern', ['stripes', 'checker', 'dots', 'zigzag']), f('scale', 'Scale', 1, 60, 10), f('angle', 'Angle', -180, 180, 0), f('speed', 'Speed', -4, 4, 0.3), f('width', 'Width', 0.02, 0.98, 0.5), f('soft', 'Softness', 0, 0.5, 0.02), color('a', 'Colour A', [0, 0, 0]), color('b', 'Colour B', [1, 1, 1])],
@@ -214,11 +222,11 @@ vec4 fx(vec2 uv) {
     frag: `vec4 fx(vec2 uv) {
   vec2 q = (uv - 0.5) / p_zoom + 0.5;
   if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) return vec4(0.0);
-  return texture(uIn3, q);
+  return src(q);
 }` },
   camera: { label: 'Camera', group: 'Make', inputs: 0, source: 'camera',
     params: [{ id: 'device', label: 'Camera', type: 'text', default: '' }, choice('fit', 'Fit', ['cover', 'contain', 'stretch']), f('mirror', 'Mirror', 0, 1, 1)],
-    frag: `vec4 fx(vec2 uv) { vec2 q = uv; if (p_mirror > 0.5) q.x = 1.0 - q.x; return texture(uIn3, q); }` },
+    frag: `vec4 fx(vec2 uv) { vec2 q = uv; if (p_mirror > 0.5) q.x = 1.0 - q.x; return src(q); }` },
   shader: { label: 'Shader (code)', group: 'Make', inputs: 2, custom: true,
     params: [f('a', 'A', 0, 1, 0.5), f('b', 'B', 0, 1, 0.5), f('c', 'C', 0, 1, 0.5), f('d', 'D', 0, 1, 0.5), color('color', 'Colour', [0.3, 0.6, 1])],
     template: `// p_a … p_d and p_color are the knobs; tex(0, uv) / tex(1, uv) the inputs.
@@ -515,5 +523,5 @@ export function paramUniforms(def) {
 
 /** Full fragment source for a node (custom code replaces the operator's own). */
 export function fragmentFor(def, code = null) {
-  return `${HEADER}\n${paramUniforms(def)}\n${def.custom ? (code ?? def.template) : def.frag}\nvoid main() { outColor = fx(vUv); }\n`;
+  return `${HEADER}\n${def.source ? `${SOURCE_HEADER}\n` : ''}${paramUniforms(def)}\n${def.custom ? (code ?? def.template) : def.frag}\nvoid main() { outColor = fx(vUv); }\n`;
 }

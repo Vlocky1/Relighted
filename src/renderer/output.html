@@ -2,14 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src blob: 'self'; style-src 'unsafe-inline'">
-<title>Relighted output</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Relighted</title>
+<!-- What the public sees: the picture on black, nothing else (no theme, no text). -->
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
-  video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body.full { cursor: none; }
+  #out { position: fixed; inset: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
 </style>
 </head>
 <body>
-<video id="v" autoplay muted playsinline></video>
+<div id="out"></div>
 </body>
 </html>

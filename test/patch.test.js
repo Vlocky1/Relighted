@@ -58,3 +58,11 @@ test('presets are valid patches with an output', () => {
     assert.ok(P.renderOrder(p, p.output, OPS).length >= 3, pr.name);
   }
 });
+
+test('whatever a file holds, a patch comes out of it', () => {
+  for (const raw of [null, 5, 'x', [], { nodes: null }, { nodes: [] }, { nodes: { a: null } }, { nodes: { a: { op: 'blur', inputs: 'zz', binds: 3, params: 'q', x: 'NaN', y: 1e99 } }, output: {}, signals: 7 }, { nodes: { a: { op: 'constructor' } } }]) {
+    const p = P.sanitize(raw, OPS);
+    assert.ok(p && typeof p.nodes === 'object');
+    for (const n of Object.values(p.nodes)) assert.ok(Number.isFinite(n.x) && Math.abs(n.y) <= 1e6 && Array.isArray(n.inputs));
+  }
+});
