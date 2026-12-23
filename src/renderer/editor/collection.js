@@ -15,7 +15,7 @@ const size = (n) => (n >= 1e9 ? tx`${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? tx`$
 const picture = (thumb) => (thumb ? h('img', { src: thumb, alt: '', draggable: 'false', decoding: 'async' }) : h('span.nopic', {}, tx('no picture yet')));
 
 export class CollectionWindow {
-  constructor(app) { this.app = app; this.ticked = new Set(); }
+  constructor(app) { this.app = app; this.ticked = new Set(); this.query = ''; this.sort = { by: 'at', dir: -1 }; }
 
   /** The output as a small picture (none when there is nothing to draw). */
   async thumb() {
@@ -57,7 +57,7 @@ export class CollectionWindow {
 
   async open() {
     this.win?.close();
-    this.ticked.clear();
+    this.ticked.clear(); this.query = '';
     this.body = h('div.coll');
     const win = this.win = modal(tx('Collection'), this.body, [], { cls: 'wide coll-dialog', onClose: () => { if (this.win === win) this.win = null; } });
     await this.refresh();
@@ -76,19 +76,33 @@ export class CollectionWindow {
     const exp = h('button.dbtn', { disabled: !list.some((p) => !p.broken), title: tx('One .rltd file with the patches, their images and videos, for another Relighted'), onclick: () => this.exportFile(list) });
     const paint = () => put(exp, this.ticked.size ? tx`Export ${patches(this.ticked.size)}…` : tx('Export all…'));
     paint();
-    const card = (p) => h(`div.pcard${p.name === from ? '.now' : ''}`, { oncontextmenu: (e) => { e.preventDefault(); this.menu(e, p); } },
-      h('button.pic', { title: p.broken ? tx('This file cannot be read') : tx`Open “${p.name}”`, disabled: !!p.broken, onclick: () => this.openPatch(p.name) }, p.broken ? h('span.nopic', {}, tx('unreadable file')) : picture(p.thumb)),
-      p.broken ? null : h('input.tick', { type: 'checkbox', checked: this.ticked.has(p.name), title: tx('Choose what to export'), onchange: (e) => { if (e.target.checked) this.ticked.add(p.name); else this.ticked.delete(p.name); paint(); } }),
-      h('div.pname', { title: p.name }, p.name),
-      h('div.pinfo', {}, h('span', {}, p.name === from ? (edited ? tx('open · changes not saved') : tx('open')) : `${nodes(p.nodes ?? 0)} · ${new Date(p.at).toLocaleDateString(locale)}`), h('span.spacer'),
-        p.broken ? null : h('button.ghost', { title: tx('Rename'), onclick: () => this.rename(p.name) }, icon('pencil')),
+    const line = (p) => h(`div.crow${p.name === from ? '.now' : ''}${p.broken ? '.broken' : ''}`, { tabIndex: 0, title: p.broken ? tx('This file cannot be read') : tx`Open “${p.name}”`,
+      onclick: (e) => { if (!p.broken && !e.target.closest('button, input')) this.openPatch(p.name); },
+      onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget && !p.broken) this.openPatch(p.name); },
+      oncontextmenu: (e) => { e.preventDefault(); this.menu(e, p); } },
+      p.broken ? h('span') : h('input', { type: 'checkbox', checked: this.ticked.has(p.name), title: tx('Choose what to export'), onchange: (e) => { if (e.target.checked) this.ticked.add(p.name); else this.ticked.delete(p.name); paint(); } }),
+      h('span.mini', {}, p.broken ? h('span.nopic', {}, '!') : p.thumb ? picture(p.thumb) : icon('image')),
+      h('span.cname', {}, h('b', {}, p.name), p.broken ? h('small', {}, tx('unreadable file')) : p.name === from ? h('small.cnow', {}, edited ? tx('open · changes not saved') : tx('open')) : null),
+      h('span.cnum', {}, p.broken ? '' : nodes(p.nodes ?? 0)),
+      h('span.cnum', {}, new Date(p.at).toLocaleDateString(locale)),
+      h('span.cact', {}, p.broken ? null : h('button.ghost', { title: tx('Rename'), onclick: () => this.rename(p.name) }, icon('pencil')),
         h('button.ghost', { title: tx('Delete (goes to the Windows recycle bin)'), onclick: (e) => this.remove(p.name, e.currentTarget) }, icon('trash'))));
+    const rows = h('div.clist-rows', { role: 'list' });
+    const draw = () => {
+      const q = this.query.trim().toLowerCase(); const { by, dir } = this.sort; const of = { name: (p) => p.name.toLowerCase(), nodes: (p) => p.nodes ?? 0, at: (p) => p.at }[by];
+      const seen = list.filter((p) => p.name.toLowerCase().includes(q)).sort((x, y) => (by === 'name' ? of(x).localeCompare(of(y), undefined, { numeric: true }) : of(x) - of(y)) * dir);
+      rows.replaceChildren(...(seen.length ? seen.map(line) : [h('p.hint', {}, tx('No patch with this name.'))]));
+      heads.forEach((b) => { const on = b.dataset.by === by; b.classList.toggle('on', on); b.dataset.dir = on ? (dir > 0 ? '▴' : '▾') : ''; });
+    };
+    const heads = [['name', tx('Name')], ['nodes', tx('Nodes')], ['at', tx('Saved')]].map(([by, label]) => h('button.chead', { dataset: { by }, onclick: () => { this.sort = { by, dir: this.sort.by === by ? -this.sort.dir : by === 'name' ? 1 : -1 }; draw(); } }, label));
+    const find = h('input.text', { type: 'search', value: this.query, placeholder: tx('Find a patch…'), spellcheck: false, oninput: () => { this.query = find.value; draw(); } });
+    draw();
     body.replaceChildren(
       h('div.coll-bar', {},
         h('button.dbtn.primary', { title: 'Ctrl+S', onclick: () => this.save() }, tx`Save “${app.patch.name}”`), h('span.spacer'),
         h('button.dbtn', { title: tx('Add the patches of a .rltd file (or drop the file on the window)'), onclick: () => this.importFile() }, tx('Import…')), exp),
-      h('h4', {}, list.length ? tx`My patches (${list.length})` : tx('My patches')),
-      list.length ? h('div.pgrid', {}, list.map(card)) : h('p.hint', {}, tx('Nothing saved yet. Save the patch on screen, or import the .rltd file of another Relighted.')),
+      h('div.coll-top', {}, h('h4', {}, list.length ? tx`My patches (${list.length})` : tx('My patches')), list.length > 1 ? find : null),
+      list.length ? h('div.clist', {}, h('div.crow.chdr', {}, h('span'), h('span'), ...heads, h('span')), rows) : h('p.hint', {}, tx('Nothing saved yet. Save the patch on screen, or import the .rltd file of another Relighted.')),
       h('h4', {}, tx('Starting points')),
       h('div.frow', {}, PRESETS.map((p) => h('button.dbtn', { onclick: () => { app.edit(() => app.api.new_patch({ patch: p }), 'Preset'); this.win?.close(); } }, tx(p.name)))));
   }

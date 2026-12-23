@@ -69,6 +69,12 @@ export async function smoke(app) {
     const name = `Smoke ${Date.now()}`; await rl.patch.save(name, app.patch, {}); const to = `${await rl.smoke.dir()}\\smoke.rltd`; await rl.rltd.exportTo([name], to); const inside = await rl.rltd.open(to); await rl.patch.remove(name);
     return JSON.stringify(inside).includes(name) && !(await rl.patch.list()).some((x) => (x.name ?? x) === name);
   });
+  await step('collection: a list, found by name and sorted', async () => {
+    const names = ['Smoke b10', 'Smoke b9', 'Smoke z1']; for (const n of names) await rl.patch.save(n, app.patch, {}); await app.collection.open();
+    const rows = () => [...document.querySelectorAll('.clist-rows .crow b')].map((b) => b.textContent).filter((n) => names.includes(n)); const find = $('.coll-top input'); find.value = 'smoke b'; find.dispatchEvent(new Event('input'));
+    const found = rows().length; $('.chead[data-by=name]').click(); const order = rows().join(); closeWindows(); for (const n of names) await rl.patch.remove(n);
+    return found === 2 && order === 'Smoke b9,Smoke b10' ? true : `${found} ${order}`;
+  });
   await step('frames keep coming', async () => { const f = engine.state.frames; await wait(2000); const n = engine.state.frames - f; return { ok: n > 20, info: `${n} in 2 s` }; });
   engine.send({ k: 'audio', values: SILENT }); app.edit(() => app.api.new_patch({ patch: PRESETS[0] })); await wait(500);
   rl.smoke.done({ ok: steps.every((s) => s.ok), steps });

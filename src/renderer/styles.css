@@ -459,17 +459,31 @@ table.shortcuts td:first-child { width: 38%; }
 /* ---------- collection ---------- */
 .coll-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; }
 .coll .dbtn { min-height: 28px; padding: 4px 14px; border-radius: 7px; font-size: 11.5px; letter-spacing: 0; font-weight: 600; }
-.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap: 12px; }
-.pcard { position: relative; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 6px; content-visibility: auto; contain-intrinsic-size: auto 172px; }
-.pcard:hover { border-color: var(--line-2); }
-.pcard.now { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.pcard .pic { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16/9; padding: 0; overflow: hidden; background: #000; border: 0; border-radius: 5px; }
-.pcard .pic img, .mini img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.coll-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.coll-top input { width: 220px; }
+.clist { background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.clist-rows { max-height: 46vh; overflow: auto; scrollbar-gutter: stable; }
+.clist-rows > .hint { padding: 12px; margin: 0; }
+.crow { display: grid; grid-template-columns: 18px 64px minmax(0, 1fr) 90px 96px 64px; align-items: center; gap: 12px; padding: 5px 12px; border-top: 1px solid var(--line); cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 47px; }
+.clist-rows > .crow:first-child { border-top: 0; }
+.crow:hover, .crow:focus-visible { background: var(--panel-2); outline: 0; }
+.crow.now { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.crow.broken { cursor: default; opacity: .6; }
+.crow input[type=checkbox] { width: 15px; height: 15px; margin: 0; }
+.crow .mini { width: 64px; color: var(--faint); }
+.cname { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.cname b { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cname small { color: var(--dim); font-size: 10.5px; }
+.cname .cnow { color: var(--accent-2); }
+.cnum { color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
+.cact { display: flex; justify-content: flex-end; gap: 2px; opacity: 0; }
+.crow:hover .cact, .crow:focus-within .cact, .cact:has(.sure) { opacity: 1; }
+.chdr, .chdr:hover { padding: 6px 12px; border: 0; border-bottom: 1px solid var(--line); background: var(--panel-2); cursor: default; scrollbar-gutter: stable; overflow: hidden; }
+.chead { padding: 0; border: 0; background: none; color: var(--dim); font-size: 10.5px; font-weight: 600; text-align: left; cursor: pointer; }
+.chead:hover, .chead.on { color: var(--text); }
+.chead::after { content: attr(data-dir); margin-left: 4px; }
+.mini img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .nopic { color: var(--faint); font-size: 10px; font-weight: 500; }
-.pcard .tick { position: absolute; top: 12px; left: 12px; width: 16px; height: 16px; }
-.pcard .pname { margin: 7px 3px 2px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pcard .pinfo { display: flex; align-items: center; gap: 2px; margin-left: 3px; color: var(--dim); font-size: 10.5px; min-height: 22px; }
-.pcard .pinfo > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plist { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
 .prow2 { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: var(--panel-2); border-radius: 8px; }
 .prow2.off { opacity: .55; }
