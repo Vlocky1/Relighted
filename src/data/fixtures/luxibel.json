@@ -1,0 +1,3 @@
+[
+{"brand":"Luxibel","model":"LX161","type":"Strobe","src":"qlc","ch":[{"n":"Dimmer","r":"dim"},{"n":"Cold White","r":"cool"},{"n":"Warm White","r":"warm"},{"n":"Strobe","r":"shutter","d":5,"o":5}],"modes":[{"n":"4 Channel","c":[0,1,2,3]}]}
+]

@@ -1,0 +1,3 @@
+[
+{"brand":"DNA","model":"PRO SLIM 18 RGBW","type":"Color Changer","src":"qlc","ch":[{"n":"Dimmer","r":"dim"},{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"White","r":"white"},{"n":"Strobe","r":"shutter","d":1,"o":1},{"n":"Macros","r":"wheel","w":[[1,"000000"],[11,"ffee9e"],[70,"ffff00"],[90,"7f00ff"],[110,"7fff7f"],[130,"ffa500"],[150,"ff0000"],[170,"00ff00"],[190,"0000ff"],[210,"ffff00"],[225,"00ffff"],[240,"ffffff"],[253,"ffffff"]]}],"modes":[{"n":"7 Channels","c":[0,1,2,3,4,5]},{"n":"5 Channels","c":[0,1,2,3,4]},{"n":"4 Channels","c":[1,2,3,4]}]}
+]

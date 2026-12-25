@@ -1,0 +1,3 @@
+[
+{"brand":"Gantom","model":"Precision DMX","type":"Color Changer","src":"ofl","ch":[{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"Color Macros","r":"other"},{"n":"Strobe","r":"shutter","o":0},{"n":"Built-in Functions","r":"other"},{"n":"Master Dimmer","r":"dim"}],"modes":[{"n":"3-channel","c":[0,1,2]},{"n":"7-channel","c":[0,1,2,3,4,5,6]}]}
+]

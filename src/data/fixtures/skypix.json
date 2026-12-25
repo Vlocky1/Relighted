@@ -1,0 +1,3 @@
+[
+{"brand":"Skypix","model":"Ribalta Beam","type":"LED Bar (Pixels)","src":"ofl","ch":[{"n":"Tilt","r":"tilt"},{"n":"Tilt Speed","r":"other"},{"n":"Dimmer","r":"dim"},{"n":"Strobe","r":"shutter","o":0},{"n":"Auto","r":"dim"},{"n":"Sound Sensitivity","r":"other"},{"n":"Red Master","r":"red"},{"n":"Green Master","r":"green"},{"n":"Blue Master","r":"blue"},{"n":"White Master","r":"white"}],"modes":[{"n":"10-channel","c":[0,1,2,3,4,5,6,7,8,9]}]}
+]

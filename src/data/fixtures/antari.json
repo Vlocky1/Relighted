@@ -1,0 +1,6 @@
+[
+{"brand":"Antari","model":"F-5D Fazer","type":"Smoke","src":"qlc","ch":[{"n":"Faze","r":"other"},{"n":"Fan","r":"other"},{"n":"Faze and Fan","r":"other"},{"n":"Fan and Haze Sync Mode","r":"other"}],"modes":[{"n":"2 Channel","c":[0,1]},{"n":"1 Channel","c":[2]},{"n":"Sync","c":[3]}]},
+{"brand":"Antari","model":"X-310 Pro Fazer","type":"Smoke","src":"qlc","ch":[{"n":"Fan speed","r":"other"},{"n":"Volume control","r":"other"}],"modes":[{"n":"2 Channel","c":[0,1]}]},
+{"brand":"Antari","model":"Z-1000 MKII","type":"Smoke","src":"qlc","ch":[{"n":"Fog","r":"dim"}],"modes":[{"n":"1 Channel","c":[0]}]},
+{"brand":"Antari","model":"Z-1520 RGB","type":"Smoke","src":"qlc","ch":[{"n":"Fog","r":"dim"},{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"Chase","r":"other"},{"n":"Chase Speed","r":"other"},{"n":"Master Dimmer","r":"dim"},{"n":"Strobe","r":"shutter","o":0}],"modes":[{"n":"8 Channel","c":[0,1,2,3,4,5,6,7]}]}
+]

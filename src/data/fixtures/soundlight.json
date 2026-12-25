@@ -1,0 +1,3 @@
+[
+{"brand":"SoundLight","model":"3204R-H","type":"Dimmer","src":"ofl","ch":[{"n":"Relay 1","r":"dim"},{"n":"Relay 2","r":"dim"},{"n":"Relay 3","r":"dim"},{"n":"Relay 4","r":"dim"}],"modes":[{"n":"Relay control","c":[0,1,2,3]}]}
+]

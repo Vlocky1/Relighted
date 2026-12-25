@@ -1,0 +1,3 @@
+[
+{"brand":"Renkforce","model":"GM107","type":"Moving Head","src":"ofl","ch":[{"n":"Pan","r":"pan"},{"n":"Tilt","r":"tilt"},{"n":"Pan/Tilt speed","r":"other"},{"n":"Strobe effect","r":"shutter","o":0},{"n":"Color selection","r":"other"},{"n":"Pan fine","r":"pan","f":1},{"n":"Tilt fine","r":"tilt","f":1},{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"White","r":"white"},{"n":"Color mode","r":"other"},{"n":"Program","r":"other"},{"n":"Reset","r":"other"}],"modes":[{"n":"5-channel","c":[0,1,2,3,4]},{"n":"13-channel","c":[0,5,1,6,2,3,7,8,9,10,11,12,13]}]}
+]

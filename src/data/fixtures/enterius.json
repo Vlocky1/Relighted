@@ -1,0 +1,3 @@
+[
+{"brand":"Enterius","model":"EC-133DMX","type":"Color Changer","src":"qlc","ch":[{"n":"Channel 1","r":"dim"},{"n":"Channel 2","r":"dim"},{"n":"Channel 3","r":"dim"},{"n":"Red brightness","r":"red"},{"n":"Green brightness","r":"green"},{"n":"Blue brightness","r":"blue"}],"modes":[{"n":"3 channel dimmer","c":[0,1,2]},{"n":"RGB controller","c":[3,4,5]}]}
+]

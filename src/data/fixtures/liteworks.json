@@ -1,0 +1,3 @@
+[
+{"brand":"Lite-Works","model":"ColorChanger","type":"Color Changer","src":"qlc","ch":[{"n":"Dimming","r":"dim"},{"n":"Color","r":"wheel","w":[[10,"ff0000"],[31,"ffff00"]]},{"n":"Fade time","r":"other"}],"modes":[{"n":"Mode 1","c":[0,1,2]}]}
+]

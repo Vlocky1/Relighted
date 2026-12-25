@@ -1,0 +1,4 @@
+[
+{"brand":"Swit","model":"PL-E60D","type":"Other","src":"ofl","ch":[{"n":"Dimmer","r":"dim"},{"n":"Color Temperature","r":"other"}],"modes":[{"n":"Normal","c":[0,1]}]},
+{"brand":"Swit","model":"PL-E90D","type":"Other","src":"ofl","ch":[{"n":"Dimmer","r":"dim"},{"n":"Color Temperature","r":"other"}],"modes":[{"n":"Normal","c":[0,1]}]}
+]

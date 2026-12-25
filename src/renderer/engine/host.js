@@ -36,6 +36,7 @@ export class EngineHost {
     this.send({ k: 'start', zero: performance.timeOrigin, assets: this.assets, ...this.size });
     this.send({ k: 'look', look: this.look });
     if (this.now) this.send({ k: 'patch', patch: this.now });
+    if (this.rig) this.send({ k: 'rig', rig: this.rig });
     for (const key of this.places.keys()) this.open(key);
     this.onStart();
   }
@@ -81,6 +82,7 @@ export class EngineHost {
     else if (m.k === 'filmed') this.media.given(m.key);
     else if (m.k === 'shown') { const p = this.places.get(m.key); if (p?.canvas) for (const c of [...p.holder.children]) if (c !== p.canvas) c.remove(); }
     else if (m.k === 'answer') { const a = this.asked.get(m.id); this.asked.delete(m.id); clearTimeout(a?.timer); if (m.error !== undefined) a?.reject(new Error(m.error)); else a?.resolve(m.value); }
+    else if (m.k === 'serial') this.serialStates = m.states;
     else if (m.k === 'problem') console.error(`engine: ${m.where}`, m.error);
     else if (m.k === 'dead') { this.onNews(m); this.restart(m.why); }
     else if (m.k === 'lost' || m.k === 'restored') this.onNews(m);
@@ -94,6 +96,12 @@ export class EngineHost {
     this.soon = true;
     queueMicrotask(() => { this.soon = false; this.send({ k: 'patch', patch: this.now }); });
   }
+
+  /** The lights of the place (see shared/dmx/rig.js). */
+  setRig(rig) { this.rig = rig; this.send({ k: 'rig', rig }); }
+
+  /** Show one light at full for three seconds, to find it. */
+  spot(id) { this.send({ k: 'spot', id }); }
 
   resize(width, height) { this.size = { width, height }; this.send({ k: 'size', width, height }); }
 

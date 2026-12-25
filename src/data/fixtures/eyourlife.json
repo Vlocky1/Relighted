@@ -1,0 +1,3 @@
+[
+{"brand":"Eyourlife","model":"LED RGBW 54x3 Par64","type":"Color Changer","src":"ofl","ch":[{"n":"Master Dimmer","r":"dim"},{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"White","r":"white"},{"n":"Strobe","r":"shutter","o":0},{"n":"Color Macros/Effects","r":"wheel","w":[[8,"ff0000"],[13,"00ff00"],[18,"0000ff"],[23,"ffffff"],[28,"ffff00"],[33,"00ffff"],[38,"ff00ff"],[43,"ff69b4"],[48,"90ee90"],[53,"e6e6fa"],[58,"ffc0cb"],[63,"ffffe0"],[68,"ff55ff"],[73,"e0ffff"],[78,"faebd7"]]},{"n":"Speed","r":"other"}],"modes":[{"n":"8-channel","c":[0,1,2,3,4,5,6,7]},{"n":"EYL2 variant 8-channel","c":[5,6,7,0,1,2,3,4]}]}
+]

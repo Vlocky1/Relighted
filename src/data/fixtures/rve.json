@@ -1,0 +1,5 @@
+[
+{"brand":"RVE","model":"Sereniled EVO2","type":"Dimmer","src":"qlc","ch":[{"n":"Dimmer","r":"dim"},{"n":"Dimmer Fine","r":"dim","f":1}],"modes":[{"n":"8 Bit","c":[0]},{"n":"16 Bit","c":[0,1]}]},
+{"brand":"RVE","model":"Sereniled Plus","type":"Dimmer","src":"qlc","ch":[{"n":"Dimmer","r":"dim"},{"n":"Dimmer Fine","r":"dim","f":1}],"modes":[{"n":"8 Bit","c":[0]},{"n":"16 Bit","c":[0,1]}]},
+{"brand":"RVE","model":"Twinled EVO2","type":"Dimmer","src":"qlc","ch":[{"n":"Dimmer","r":"dim"},{"n":"Dimmer Fine","r":"dim","f":1}],"modes":[{"n":"8 Bit","c":[0]},{"n":"16 Bit","c":[0,1]}]}
+]

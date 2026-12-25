@@ -97,6 +97,7 @@ function aboutPage(app) {
       h('div.about-name', {}, 're', h('b', {}, 'light'), 'ed'), h('div.about-version', {}, tx`Version ${app.version}`), h('div.dim', {}, tx('Visuals that move with your DJ set.')))),
     h('h4', {}, tx('Licence')), licenceSection(app),
     h('h4', {}, tx('Updates')), h('div.form-grid', {}, label(tx('New version')), updateRow(app), label(tx('Check at startup')), tick(app.cfg.checkUpdates !== false, (v) => app.setCfg({ checkUpdates: v }))),
+    h('h4', {}, tx('Library of lights')), h('p.dim', {}, tx('The lights come from two open libraries: QLC+ (Apache License 2.0) and the Open Fixture Library (MIT License). Their notices are in the app folder, next to the library.')),
     h('h4', {}, tx('Links')), h('div.about-links', {}, link(tx('Website'), LINKS.website), link(tx('Release notes'), LINKS.releases), link(tx('Report a bug'), LINKS.issues))) };
 }
 

@@ -16,6 +16,7 @@ import { CollectionWindow } from './editor/collection.js';
 import { RESOLUTIONS } from './editor/settings.js';
 import { openGate, pillText, statusText } from './editor/licence.js';
 import { openUpdate, sayUpdate } from './editor/updates.js';
+import { LightsWindow } from './editor/lights.js';
 import { AudioIn } from './audio-in.js';
 import { Look } from './look.js';
 import { famColor } from './families.js';
@@ -45,6 +46,7 @@ export class App {
     this.api = this.makeApi();
     this.panels = new Panels(this);
     this.collection = new CollectionWindow(this);
+    this.lights = new LightsWindow(this);
     this.build(root);
   }
 
@@ -63,6 +65,7 @@ export class App {
     this.addBtn = btn('plus', tx('ADD'), tx('Add a node (Tab)'), () => { const r = this.addBtn.getBoundingClientRect(); this.quickAdd(r.left, r.bottom + 6); });
     this.outBtn = btn('screen', tx('OUTPUT'), tx('Show the output on a screen or projector (F11). Right-click: which one'), () => this.toggleOutput());
     this.outBtn.addEventListener('contextmenu', (e) => { e.preventDefault(); this.outputMenu(e.clientX, e.clientY); });
+    this.lightsBtn = btn('spot', tx('LIGHTS'), tx('Play the picture on DMX lights (Art-Net, sACN, USB)'), () => this.lights.open());
     this.licPill = h('button.trial-pill', { hidden: true, onclick: () => this.panels.settings('about') });
     this.verBtn = h('button.update-pill', { onclick: () => this.updateClick() }, 'v…');
     this.fpsNum = h('b', {}, '—'); this.fpsMs = h('small');
@@ -78,7 +81,7 @@ export class App {
           btn('collection', tx('COLLECTION'), tx('Your saved patches, starting points, import / export (.rltd)'), () => this.collection.open()),
           btn('wave', tx('SIGNALS'), tx('Your own signals: LFO, counters, followers, triggers…'), () => this.panels.signals())),
         h('div.ggroup.ai-group', { title: tx('Artificial intelligence') }, btn('sparkle', tx('AI'), tx('Create a shader, a patch or an image from a description'), () => this.panels.ai())),
-        h('div.ggroup', { title: tx('Show') }, this.outBtn)),
+        h('div.ggroup', { title: tx('Show') }, this.outBtn, this.lightsBtn)),
       h('div.gbar-right', {}, this.licPill, this.verBtn, this.fpsPill, this.linkPill, this.midiPill, this.beatPill, this.clock,
         h('div.lbtns', {}, h('button.lbtn.help-key', { title: tx('Shortcuts (F1)'), onclick: () => this.panels.help() }, '?'), small(icon('palette'), tx('Appearance'), () => this.panels.settings('look')), small(icon('gear'), tx('Preferences'), () => this.panels.settings()))));
     // monitor: the output, or the selected node
@@ -529,9 +532,10 @@ export class App {
     rl.onRpc((m) => this.rpc(m));
     rl.output.onState((s) => this.paintOutput(s));
     rl.onDisplays(() => { if (this.settingsWin?.page === 'output') this.settingsWin.again(); });
-    rl.onClosing(() => rl.bye(this.patch));
+    rl.onClosing(async () => { if (this.lights.timer) await this.lights.save(); rl.bye(this.patch); });
     rl.license.onChanged(() => this.refreshLicence());
     this.plugIn(); this.look.start(); this.startMidi(); this.collection.listenDrops();
+    this.lights.load().catch((err) => toast(tx`The lights could not be opened: ${errText(err)}`, { bad: true, ms: 8000 }));
     if (this.cfg.audioIn) this.listen();
     this.refreshLicence().catch(() => {});
     const info = await rl.info();

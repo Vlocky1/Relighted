@@ -1,0 +1,4 @@
+[
+{"brand":"Phocea Light","model":"Box LEDs Batterie 6x15W","type":"Color Changer","src":"ofl","ch":[{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"White","r":"white"},{"n":"Amber","r":"amber"},{"n":"UV","r":"uv"},{"n":"Dimmer","r":"dim"},{"n":"Strobe","r":"shutter","d":5,"o":5},{"n":"Mode","r":"other"},{"n":"Color","r":"other"}],"modes":[{"n":"6-channel","c":[0,1,2,3,4,5]},{"n":"10-channel","c":[6,7,0,1,2,3,4,5,8,9]}]},
+{"brand":"Phocea Light","model":"PAR 18x12W IP65","type":"Color Changer","src":"ofl","ch":[{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"White","r":"white"},{"n":"Amber","r":"amber"},{"n":"Master Dimmer","r":"dim"},{"n":"Strobe","r":"shutter","o":0},{"n":"Program","r":"other"},{"n":"Program Speed","r":"other"}],"modes":[{"n":"5-channel","c":[0,1,2,3,4]},{"n":"9-channel","c":[5,0,1,2,3,4,6,7,8]}]}
+]

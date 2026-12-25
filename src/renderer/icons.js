@@ -25,6 +25,7 @@ export const ICONS = {
   undo: svg('<path d="M5.5 3L2.5 6l3 3"/><path d="M2.5 6h6.8a4 4 0 0 1 0 8H6"/>'),
   redo: svg('<path d="M10.5 3l3 3-3 3"/><path d="M13.5 6H6.7a4 4 0 0 0 0 8H10"/>'),
   screen: svg('<rect x="1.5" y="2.5" width="13" height="8.5" rx="1.2"/><path d="M8 11v2.5M5 13.5h6"/>'),
+  spot: svg('<path d="M5.5 2h5l1 4.5h-7z"/><path d="M4.5 9l-2 5M8 9v5M11.5 9l2 5"/>'),
   bolt: svg('<path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z" fill="currentColor" stroke-width="1"/>'),
   film: svg('<rect x="2" y="2.5" width="12" height="11" rx="1.2"/><path d="M5 2.5v11M11 2.5v11M2 6h3M2 10h3M11 6h3M11 10h3"/>'),
   eye: svg('<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.9"/>'),

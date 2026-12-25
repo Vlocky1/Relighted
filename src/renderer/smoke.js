@@ -58,7 +58,7 @@ export async function smoke(app) {
   });
   await step('the graphics card stops, then comes back: the show goes on', async () => { const n = engine.starts; await engine.ask('lose'); await wait(200); const f = engine.state.frames; return !!(await until(() => engine.state.frames > f + 5, 12000)) && engine.starts === n; });
   await step('the engine hangs: another one takes over with the same patch', async () => { const n = engine.starts; engine.ask('hang', { ms: 9000 }, 30000).catch(() => {}); if (!(await until(() => engine.starts > n, 15000))) return 'not restarted'; const p = await until(() => engine.picture().catch(() => null), 15000); return !!p?.url && !!(await linked()); });
-  await step('preferences: always open on General; every page', async () => { app.panels.settings('about'); await wait(80); closeWindows(); app.panels.settings(); await wait(80); const first = app.settingsWin.page === 'general'; for (const x of ['look', 'output', 'ai', 'agent', 'keyboard', 'about', 'general']) { app.panels.settings(x); await wait(60); if (!$('.settings-content')?.textContent) return x; } closeWindows(); return first; });
+  await step('preferences: always open on General; every page', async () => { app.panels.settings('about'); await wait(80); closeWindows(); app.panels.settings(); await wait(80); const first = app.settingsWin.page === 'general'; for (const x of ['look', 'output', 'ai', 'agent', 'keyboard', 'about', 'general']) { app.panels.settings(x); if (!(await until(() => app.settingsWin?.page === x && $('.settings-content')?.textContent, 4000))) return x; } closeWindows(); return first; });
   await step('appearance: the same as Reboxed, or its own', async () => {
     const seen = () => document.documentElement.dataset.theme; await rl.smoke.reboxed({ theme: 'neon' }); await app.look.refresh(); const same = seen() === 'neon';
     app.look.set('theme', 'ember'); await rl.smoke.reboxed({ theme: 'forest' }); await app.look.refresh(); const own = seen() === 'ember'; app.look.follow(true); await app.look.refresh(); const back = seen() === 'forest';
@@ -74,6 +74,27 @@ export async function smoke(app) {
     const rows = () => [...document.querySelectorAll('.clist-rows .crow b')].map((b) => b.textContent).filter((n) => names.includes(n)); const find = $('.coll-top input'); find.value = 'smoke b'; find.dispatchEvent(new Event('input'));
     const found = rows().length; $('.chead[data-by=name]').click(); const order = rows().join(); closeWindows(); for (const n of names) await rl.patch.remove(n);
     return found === 2 && order === 'Smoke b9,Smoke b10' ? true : `${found} ${order}`;
+  });
+  await step('lights: the library, one added, the window', async () => {
+    app.lights.open(); const add = await app.lights.addLight(); const n = add.all().length; add.find.value = 'cameo flat par'; add.find.dispatchEvent(new Event('input')); const found = $$('.lentry').length;
+    await add.choose(add.all().find((e) => e.brand === 'Cameo' && e.modes > 1)); add.add(); await wait(200);
+    app.lights.describe(); $('.ldesc-dialog input[data-focus]').value = 'Smoke par'; [...$$('.ldesc-dialog .dialog-buttons button')].at(-1).click(); const own = await until(async () => (await rl.lights.own()).some((p) => p.model === 'Smoke par'), 3000);
+    const live = await until(() => app.lights.meters?.some((m) => m.shown > 0), 8000); await rl.smoke.shot('lights'); const zones = $$('.lzone').length;
+    app.lights.pick(null); await wait(100); await rl.smoke.shot('lights-out'); const again = await app.lights.addLight(); await again.choose(again.all()[3]); await wait(700); await rl.smoke.shot('lights-add'); again.win.close();
+    return n > 2200 && found > 0 && zones === 1 && own && live ? true : `${n} ${found} ${zones} ${own} ${live}`;
+  });
+  await step('lights: the colour of the picture is the colour sent', async () => {
+    const { ownProfile } = await import('../shared/dmx/profile.js'); const { cleanRig } = await import('../shared/dmx/rig.js');
+    const c = Object.assign(document.createElement('canvas'), { width: 320, height: 180 }); const g = c.getContext('2d'); g.fillStyle = '#ff0000'; g.fillRect(0, 0, 160, 180); g.fillStyle = '#0000ff'; g.fillRect(160, 0, 160, 180);
+    const file = await rl.smoke.image(c.toDataURL('image/png')); app.edit(() => app.api.new_patch({ patch: { name: 'x', output: 'n', nodes: { n: { op: 'image', params: { file } } } } })); 
+    const profile = ownProfile({ model: 'Par', channels: ['dim', 'red', 'green', 'blue'].map((r) => ({ r })) }); const rig = cleanRig({ lights: [{ profile, address: 1, x: 0, y: 0, w: 0.5, h: 1, smooth: 0 }, { profile, address: 5, x: 0.5, y: 0, w: 0.5, h: 1, smooth: 0 }] });
+    let v = []; const ok = await until(async () => { v = [...((await engine.ask('dmx', { id: 'n', rig }).catch(() => null))?.[0]?.[1] ?? [])].slice(0, 8); return v[0] > 200 && v[1] > 200 && v[3] < 30 && v[4] > 200 && v[5] < 30 && v[7] > 200; }, 8000);
+    return ok ? { ok: true, info: v.join() } : v.join();
+  });
+  await step('lights: sent on the network, dark when switched off', async () => {
+    const { rig } = app.lights; rig.outputs = [{ id: 'o1', kind: 'artnet', universe: 1, count: 1, host: '', first: 0 }]; rig.on = true; app.lights.changed(); await app.lights.save();
+    const a = (await rl.lights.status()).sent; const sent = await until(async () => (await rl.lights.status()).sent > a + 1, 6000); const s = await rl.lights.status(); const usb = await engine.ask('serial'); rig.on = false; app.lights.changed(); await app.lights.save(); closeWindows();
+    return sent && !Object.keys(s.errors).length && !usb.error ? { ok: true, info: `${s.sent} packets, ${usb.list.length} USB ports` } : JSON.stringify([s, usb]);
   });
   await step('frames keep coming', async () => { const f = engine.state.frames; await wait(2000); const n = engine.state.frames - f; return { ok: n > 20, info: `${n} in 2 s` }; });
   engine.send({ k: 'audio', values: SILENT }); app.edit(() => app.api.new_patch({ patch: PRESETS[0] })); await wait(500);

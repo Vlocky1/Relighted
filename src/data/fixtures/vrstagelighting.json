@@ -1,0 +1,4 @@
+[
+{"brand":"VR Stage Lighting","model":"Disco Ball","type":"Effect","src":"ofl","ch":[{"n":"Dimmer","r":"dim"}],"modes":[{"n":"1-channel","c":[0]}]},
+{"brand":"VR Stage Lighting","model":"Flasher","type":"Blinder","src":"ofl","ch":[{"n":"Dimmer","r":"dim"}],"modes":[{"n":"1-channel","c":[0]}]}
+]

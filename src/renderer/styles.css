@@ -550,3 +550,64 @@ body.anim-full .gbar::before { content: ''; position: absolute; left: 0; bottom:
 body.intro-reveal .gbar { animation: rb-drop .55s var(--ease-out) both; }
 body.intro-reveal .graph { animation: rb-fade .6s ease-out .1s both; }
 body.intro-reveal .side { animation: rb-in-right .7s var(--ease-out) .15s both; }
+
+/* ------------------------------------------------------------------ lights */
+.dialog.lights-dialog { width: min(1240px, 96vw); max-width: 96vw; height: min(860px, 94vh); max-height: 94vh; }
+.lights-dialog > .dialog-body { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; }
+.lights { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.lbar { display: flex; align-items: center; gap: 10px; }
+.lbar label { color: var(--text-2); font-size: 12px; }
+.lbar .dbtn { padding: 6px 14px; min-height: 28px; }
+.lbar .spacer { flex: 1; }
+.lbar input.fader { width: 170px; }
+.lmain { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; }
+.lleft { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.lstage { position: relative; flex: 0 0 auto; aspect-ratio: 16 / 9; max-height: 60%; background: #000; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.lstage .screen, .lstage .screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lstage .screen { border: 0; opacity: .55; }
+.lzones { position: absolute; inset: 0; }
+.lzone { position: absolute; border: 1.5px solid rgba(255,255,255,.75); border-radius: 3px; background: color-mix(in srgb, var(--now, #000) 72%, transparent); cursor: move; overflow: hidden; touch-action: none; padding: 3px 5px; }
+.lzone b, .lzone small { display: block; font-size: 10.5px; color: #fff; text-shadow: 0 0 3px #000, 0 0 2px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lzone.sel { border-color: var(--accent-2); box-shadow: 0 0 0 1px var(--accent-2); z-index: 1; }
+.lzone .grip { position: absolute; right: 0; bottom: 0; width: 13px; height: 13px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 50%, rgba(255,255,255,.85) 50%); }
+.llist { flex: 1; min-height: 60px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-2); }
+.llist > .hint { padding: 14px; }
+.lrow { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 12.5px; }
+.lrow:hover { background: var(--panel-2); }
+.lrow.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.lrow b { font-weight: 600; white-space: nowrap; }
+.lrow .dim { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.laddr { font-variant-numeric: tabular-nums; color: var(--text-2); }
+.lbad { color: var(--on); font-size: 11.5px; white-space: nowrap; }
+.lchip { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 50%; background: var(--now, #000); border: 1px solid var(--faint); }
+.lside { min-height: 0; overflow-y: auto; padding-right: 6px; }
+.lside .form-grid { grid-template-columns: 112px 1fr; margin: 8px 0; }
+.lside select, .lside input.num, .ldesc select, .lpick select { width: 100%; }
+.lside .frow, .ladd .frow { flex-wrap: wrap; }
+.lhead { display: flex; align-items: center; gap: 8px; }
+.lhead b { flex: 1; }
+.lout { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; background: var(--bg-2); }
+.lwarn { border: 1px solid var(--on); border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-size: 12px; }
+.lwarn p { margin: 0 0 8px; }
+.lch { display: grid; grid-template-columns: 30px 1fr 90px 28px 24px; align-items: center; gap: 8px; font-size: 11.5px; min-height: 24px; }
+.lch .lname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lch.own .lname { color: var(--on); }
+.lno, .lval { color: var(--dim); font-variant-numeric: tabular-nums; text-align: right; }
+.lmeter { height: 6px; background: var(--bg-0); border-radius: 2px; overflow: hidden; }
+.lmeter i { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.lsearch { display: flex; align-items: center; gap: 10px; }
+.lsearch small { flex: 0 0 90px; margin: 0; text-align: right; }
+.lcols { display: grid; grid-template-columns: 1fr 300px; gap: 14px; height: 400px; margin: 12px 0; }
+.lfound { overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-2); }
+.lfound > .hint { padding: 14px; }
+.lentry { display: grid; grid-template-columns: 1fr 150px 130px; gap: 10px; width: 100%; padding: 6px 12px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; font-size: 12.5px; }
+.lentry > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lentry b { font-weight: 550; }
+.lentry :is(span, small) { color: var(--dim); }
+.lentry:hover { background: var(--panel-2); }
+.lentry.on { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.lpick { overflow-y: auto; }
+.lpick .form-grid { grid-template-columns: 84px 1fr; margin: 10px 0; }
+.lpreview { margin: 0; padding-left: 30px; font-size: 11.5px; color: var(--text-2); line-height: 1.6; }
+.ldesc { max-height: 300px; overflow-y: auto; margin: 12px 0; }
+.ldrow { display: grid; grid-template-columns: 24px 1fr 70px 24px; gap: 8px; align-items: center; margin-bottom: 5px; }

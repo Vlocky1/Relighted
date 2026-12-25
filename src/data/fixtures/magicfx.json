@@ -1,0 +1,10 @@
+[
+{"brand":"MagicFX","model":"Eco2Jet","type":"Smoke","src":"qlc","ch":[{"n":"Enable","r":"other"},{"n":"Effect","r":"other"},{"n":"Heater","r":"other"}],"modes":[{"n":"Standard Personality","c":[0,1]},{"n":"Extended Personality","c":[0,1,2]}]},
+{"brand":"MagicFX","model":"Psyco2Jet","type":"Effect","src":"qlc","ch":[{"n":"Safety","r":"other"},{"n":"Angle","r":"tilt"},{"n":"Speed","r":"other"},{"n":"Output","r":"other"},{"n":"Preset","r":"other"},{"n":"Direction","r":"other"},{"n":"GO","r":"other"}],"modes":[{"n":"RAW","c":[0,1,2,3]},{"n":"Preset","c":[0,4,2,5,6]}]},
+{"brand":"MagicFX","model":"SmokeJet","type":"Smoke","src":"qlc","ch":[{"n":"Fog","r":"other"},{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"Amber","r":"amber"},{"n":"Chase","r":"other"},{"n":"Chase Speed","r":"other"},{"n":"Master dimmer","r":"dim"},{"n":"Strobe","r":"shutter","o":0}],"modes":[{"n":"Standard","c":[0,1,2,3,4,5,6,7,8]}]},
+{"brand":"MagicFX","model":"StadiumBlaster","type":"Effect","src":"qlc","ch":[{"n":"Safety","r":"other"},{"n":"Effect","r":"other"}],"modes":[{"n":"DMX","c":[0,1]}]},
+{"brand":"MagicFX","model":"StadiumBlower","type":"Effect","src":"qlc","ch":[{"n":"Enable","r":"other"},{"n":"Hopper 1","r":"other"},{"n":"Hopper 2","r":"other"},{"n":"Fan","r":"other"}],"modes":[{"n":"Standard","c":[0,1,2]},{"n":"Extended","c":[0,1,2,3]}]},
+{"brand":"MagicFX","model":"StadiumShot III","type":"Effect","src":"qlc","ch":[{"n":"Enable","r":"other"},{"n":"Effect","r":"other"}],"modes":[{"n":"DMX","c":[0,1]}]},
+{"brand":"MagicFX","model":"Stage Flame","type":"Effect","src":"qlc","ch":[{"n":"Safety","r":"other"},{"n":"Fire","r":"other"}],"modes":[{"n":"default","c":[0,1]}]},
+{"brand":"MagicFX","model":"SwirlFan II","type":"Fan","src":"qlc","ch":[{"n":"Safety","r":"other"},{"n":"Effect density","r":"other"}],"modes":[{"n":"DMX","c":[0,1]}]}
+]
