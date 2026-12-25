@@ -1,0 +1,3 @@
+[
+{"brand":"HSL","model":"40W Beam Spot Light RGBW","type":"Color Changer","src":"ofl","ch":[{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"White","r":"white"},{"n":"SMD Red","r":"red"},{"n":"SMD Green","r":"green"},{"n":"SMD Blue","r":"blue"},{"n":"Dimmer","r":"dim"},{"n":"Strobe","r":"shutter","d":2,"o":2},{"n":"Program Mode","r":"other"},{"n":"Program Speed","r":"other"}],"modes":[{"n":"7-channel","c":[0,1,2,3,4,5,6]},{"n":"11-channel","c":[7,8,9,10,0,1,2,3,4,5,6]}]}
+]

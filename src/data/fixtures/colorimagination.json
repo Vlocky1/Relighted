@@ -1,0 +1,3 @@
+[
+{"brand":"Color Imagination","model":"LedSpot 90 (SI-052)","type":"Moving Head","src":"qlc","ch":[{"n":"Pan","r":"pan"},{"n":"Pan Fine","r":"pan","f":1},{"n":"Tilt","r":"tilt"},{"n":"Tilt Fine","r":"tilt","f":1},{"n":"Color","r":"other"},{"n":"Gobo 1","r":"other"},{"n":"Gobo 1 Rotation","r":"other"},{"n":"Gobo 2","r":"other"},{"n":"Shutter","r":"shutter","d":48,"o":48},{"n":"Dimmer","r":"dim"},{"n":"Focus","r":"other","d":128},{"n":"Prism","r":"other"},{"n":"Iris","r":"other"},{"n":"Speed","r":"other"},{"n":"Special","r":"other"}],"modes":[{"n":"15 Channel","c":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14]}]}
+]

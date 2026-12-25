@@ -1,0 +1,3 @@
+[
+{"brand":"Rosco","model":"I-Cue","type":"Scanner","src":"qlc","ch":[{"n":"Pan - coarse","r":"pan"},{"n":"Pan - fine","r":"pan","f":1},{"n":"Tilt - coarse","r":"tilt"},{"n":"Tilt - fine","r":"tilt","f":1}],"modes":[{"n":"2 channel","c":[0,2]},{"n":"4 channel","c":[0,1,2,3]}]}
+]

@@ -1,0 +1,3 @@
+[
+{"brand":"Ape Labs","model":"LightCan","type":"Color Changer","src":"ofl","ch":[{"n":"Dimmer","r":"dim"},{"n":"Programs","r":"other"},{"n":"Program Speed","r":"other"},{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"White","r":"white"},{"n":"Red fine","r":"red","f":1},{"n":"Green fine","r":"green","f":1},{"n":"Blue fine","r":"blue","f":1},{"n":"White fine","r":"white","f":1}],"modes":[{"n":"3-Channel","c":[0,1,2]},{"n":"4-Channel","c":[3,4,5,6]},{"n":"8-Channel","c":[3,7,4,8,5,9,6,10]}]}
+]

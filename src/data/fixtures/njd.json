@@ -1,0 +1,3 @@
+[
+{"brand":"NJD","model":"Spectre","type":"Color Changer","src":"qlc","ch":[{"n":"Brightness","r":"dim"},{"n":"Colour","r":"wheel","w":[[21,"ff0000"],[64,"ffff00"],[107,"00ff00"],[149,"00ffff"],[192,"0000ff"],[234,"aa007f"],[255,"ff0000"]]},{"n":"Saturation","r":"other"},{"n":"X-position (pan) or dish rotation","r":"other"},{"n":"Y-position (tilt)","r":"other"},{"n":"Speed","r":"other","d":255},{"n":"Gobo or Colour Saturation","r":"other"},{"n":"Strobe/Blackout","r":"shutter","o":0},{"n":"Colour + Colour Scrolling","r":"wheel","w":[[21,"ff0000"],[64,"ffff00"],[107,"00ff00"],[149,"00ffff"],[192,"0000ff"],[234,"aa007f"],[255,"ff0000"]]}],"modes":[{"n":"DMX 3-channel","c":[0,1,2]},{"n":"MX90","c":[3,4,8,6,5,7,0]}]}
+]

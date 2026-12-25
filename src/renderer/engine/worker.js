@@ -6,9 +6,11 @@ import { OPS } from '../../shared/ops.js';
 import { Signals } from '../../shared/signals.js';
 import { evalSignals, signalOrder } from '../../shared/sigops.js';
 import { Engine } from './gl.js';
+import { EYE, Lights } from '../../shared/dmx/render.js';
 
 const STATE_EVERY = 1 / 30;   // seconds between two messages to the page
 const PREVIEW_FPS = 15;       // pictures a second of each node on screen
+const DMX_EVERY = 1 / 41;     // seconds between two DMX frames (the cable carries 44 at most)
 const BEHIND_FPS = 4;         // the same while the graphics card has trouble keeping up
 const FROZEN = 0.15;          // seconds without an animation frame before a timer takes over
 
@@ -23,7 +25,8 @@ let canvas = null; let engine = null; let pictures = null; let assets = '';
 const signals = new Signals(); const store = new Map();
 let outs = {}; let order = null; let orderOf = null;
 const screens = new Map();    // 'output' | 'monitor' | 'card:<node>' -> {ctx, w, h, fresh}
-const look = { cards: [], cardW: 194, cardH: 109, viewer: null, selected: null, dark: false, limit: 0, keys: [] };
+const look = { cards: [], cardW: 194, cardH: 109, viewer: null, selected: null, dark: false, limit: 0, keys: [], lights: false, light: null };
+const lights = new Lights(); let lineOut = null; let serial = null; let dmxAt = 0; let seenPx = null; let spot = null;
 let lost = false; let lostAt = 0; let losses = [];
 let tickAt = 0; let drawnAt = 0; let frames = 0; let behind = 0; let credit = 0; let next = 0; let testing = 0;
 let stateAt = 0; let stateFree = true; let sayErrors = '';
@@ -68,6 +71,7 @@ function frame() {
       drawnAt = t; frames++; count++;
     }
   } else if (lost && t - lostAt > 3) { lostAt = t; post({ k: 'dead', why: 'The graphics card did not come back' }); }
+  try { light(t); } catch (err) { problem('lights', err); }
   if (t - since >= 1) { fps = count / (t - since); since = t; count = 0; }
   tell(t);
 }
@@ -88,12 +92,37 @@ function draw(t) {
   if (behind) behind--;
   const shown = look.dark ? null : output;
   const out = screens.get('output');
+  if ((lights.rig?.on || look.lights) && t - dmxAt >= DMX_EVERY) engine.eye(shown, ...EYE);
+  if (screens.has('lights') && frames % 2 === 0) show('lights', shown);
   if (screens.has('monitor') && frames % (hz > 90 ? 2 : 1) === 0) {
     if (look.viewer && plan.nodes.has(look.viewer)) { engine.render(look.viewer, signals, t); show('monitor', look.viewer); } else show('monitor', shown);
   }
   if (out) { engine.present(shown); give('output', out, canvas.transferToImageBitmap()); }
   engine.end();
 }
+
+/** The picture as DMX, about 40 times a second: to the network (main process) and to the USB boxes. */
+function light(t) {
+  if (!lights.rig || !(lights.rig.on || look.lights)) { seenPx = null; return; }
+  seenPx = (engine && !lost && engine.eyed()) || seenPx;
+  if (t - dmxAt < DMX_EVERY || testing) return;
+  dmxAt = t;
+  if (spot && t > spot.until) spot = null;
+  const list = lights.frame(look.dark ? null : seenPx, t, spot?.id);
+  if (!lights.rig.on) return;
+  const copy = [...list].map(([u, d]) => [u, d.slice()]);
+  lineOut?.postMessage({ dmx: copy }); serial?.postMessage({ k: 'frame', list: copy });
+}
+
+/** The USB boxes have their own thread, started when one is used (or looked for). */
+function usb() {
+  if (serial) return serial;
+  serial = new Worker(new URL('./serial.js', import.meta.url), { type: 'module' });
+  serial.onmessage = (e) => { if (e.data.k === 'ports') { portsAsked?.(e.data); portsAsked = null; } else post(e.data); };
+  serial.onerror = (e) => { e.preventDefault?.(); problem('serial', e.message); };
+  return serial;
+}
+let portsAsked = null;
 
 const preview = (id, t) => { if (!screens.has(`card:${id}`)) return; engine.render(id, signals, t); show(`card:${id}`, id); };
 
@@ -121,6 +150,10 @@ function tell(t) {
   const m = { k: 'state', t, outs, fps, ms: engine?.ms ?? null, worst: worst * 1000, skipped, behind: behind > 0, pulse: signals.get('pulse'), bpm: signals.get('bpm') * 200, linked: signals.linked(t), of: look.selected, values: (look.selected && engine?.last.get(look.selected)) || null, frames };
   if (sum !== sayErrors) { sayErrors = sum; m.errors = errors; }
   if (look.keys.length) m.keys = Object.fromEntries(look.keys.map((k) => [k, signals.get(k)]));
+  if (look.lights) {
+    m.lights = [...lights.shown].map(([id, c]) => [id, ...c]);
+    const l = lights.rig?.lights.find((x) => x.id === look.light); if (l) m.dmx = { id: l.id, v: [...(lights.universes.get(l.universe)?.subarray(l.address - 1, l.address - 1 + l.profile.modes[l.mode].c.length) ?? [])] };
+  }
   worst = 0; skipped = 0;
   post(m);
 }
@@ -180,6 +213,9 @@ const answers = {
     for (const t of o.times) { sig.tick(t); out.push((await probe({ ...o, live: sig }))[0]); }
     return out;
   },
+  serial: () => new Promise((r) => { portsAsked = r; usb().postMessage({ k: 'ports' }); }),
+  /** The self-test: what a rig sends for the picture of a node. */
+  dmx: async ({ id, rig }) => { const l = new Lights(); l.setRig(rig); engine.begin(clock()); engine.render(id, signals, clock()); const { px } = engine.read(id, ...EYE); return [...l.frame(px, 1)]; },
   values: ({ keys } = {}) => (keys ? Object.fromEntries(keys.map((k) => [k, signals.get(k)])) : { ...signals.v }),
   log: ({ on }) => { if (on) { log = []; return null; } const l = log ?? []; log = null; return l; },
   lose: ({ back = true }) => { const x = engine.gl.getExtension('WEBGL_lose_context'); x.loseContext(); if (back) setTimeout(() => x.restoreContext(), 300); return true; },
@@ -200,8 +236,10 @@ const on = {
   filmFailed(m) { engine.sources.filmFailed(m.key, m.error); },
   retry() { engine.sources.retry(); },
   // a frame is as old as its trip was long: the beat falls where the DJ hears it
-  link(m) { m.port.onmessage = (e) => { const trip = (Date.now() - e.data?.t) / 1000; signals.takeFrame(e.data, clock() - (trip > 0 && trip < 0.5 ? trip : 0)); }; },
+  link(m) { lineOut = m.port; m.port.onmessage = (e) => { const trip = (Date.now() - e.data?.t) / 1000; signals.takeFrame(e.data, clock() - (trip > 0 && trip < 0.5 ? trip : 0)); }; },
   sound(m) { m.port.onmessage = (e) => signals.takeAudio(e.data); },
+  rig(m) { lights.setRig(m.rig); const u = m.rig.on ? m.rig.outputs.filter((o) => (o.kind === 'enttec' || o.kind === 'opendmx') && o.port) : []; if (u.length || serial) usb().postMessage({ k: 'set', outputs: u }); },
+  spot(m) { spot = { id: m.id, until: clock() + 3 }; },
   read() { stateFree = true; },
   async ask(m) { try { post({ k: 'answer', id: m.id, value: await answers[m.what](m.with ?? {}) }); } catch (err) { post({ k: 'answer', id: m.id, error: String(err?.message ?? err) }); } },
 };

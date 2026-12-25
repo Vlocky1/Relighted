@@ -1,0 +1,3 @@
+[
+{"brand":"Hong Yi","model":"HY-G60","type":"Moving Head","src":"ofl","ch":[{"n":"Pan","r":"pan"},{"n":"Pan fine","r":"pan","f":1},{"n":"Tilt","r":"tilt"},{"n":"Tilt fine","r":"tilt","f":1},{"n":"Color Wheel","r":"wheel","w":[[5,"ffffff"],[16,"ff0000"],[27,"ff0000"],[38,"ff8000"],[49,"ffaa00"],[60,"ffff00"],[71,"ffff00"],[82,"ffff00"],[93,"19ff00"],[104,"00ffff"],[115,"0000ff"],[126,"8000ff"],[137,"ff01fb"],[148,"80ffff"],[157,"00fbff"]]},{"n":"Gobo Wheel","r":"other"},{"n":"Shutter / Strobe","r":"shutter","o":0},{"n":"Dimmer","r":"dim"},{"n":"Pan/Tilt Speed","r":"other"},{"n":"Internal Programs","r":"other"},{"n":"Reset","r":"other"}],"modes":[{"n":"11-channel","c":[0,1,2,3,4,5,6,7,8,9,10]}]}
+]

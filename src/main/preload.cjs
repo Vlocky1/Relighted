@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('rl', {
   },
   assets: { list: ask('asset:list'), importFiles: ask('asset:import'), remove: ask('asset:delete') },
   ai: { status: ask('ai:status'), configure: ask('ai:configure'), ask: ask('ai:ask'), image: ask('ai:image') },
+  lights: { rig: ask('lights:rig'), status: ask('lights:status'), find: ask('lights:find'), own: ask('lights:own'), add: ask('lights:add'), remove: ask('lights:remove'), importFiles: ask('lights:import') },
   mcp: { info: ask('mcp:info') },
   onRpc: on('rpc:call'),
   rpcReply: (r) => ipcRenderer.send('rpc:reply', r),

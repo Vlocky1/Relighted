@@ -1,0 +1,4 @@
+[
+{"brand":"LaluceNatz","model":"18LEDs Par Light","type":"Color Changer","src":"ofl","ch":[{"n":"Master","r":"dim"},{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"RGB","r":"other"},{"n":"Strobe","r":"shutter","o":0},{"n":"Mode","r":"dim"}],"modes":[{"n":"4-channel","c":[0,1,2,3]},{"n":"7-channel","c":[0,1,2,3,4,5,6]}]},
+{"brand":"LaluceNatz","model":"DJ Lights","type":"Flower","src":"ofl","ch":[{"n":"Dimmer","r":"dim"},{"n":"Red + Orange Dimmer","r":"red"},{"n":"Green + Purple Dimmer","r":"green"},{"n":"Blue + White","r":"blue"},{"n":"Green + Yellow Dimmer","r":"yellow"},{"n":"Shutter / Strobe","r":"shutter","o":0},{"n":"Light Always On","r":"other"},{"n":"Sound Mode","r":"other"}],"modes":[{"n":"8-channel","c":[0,1,2,3,4,5,6,7]}]}
+]

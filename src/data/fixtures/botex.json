@@ -1,0 +1,5 @@
+[
+{"brand":"Botex","model":"DPX 620 III","type":"Dimmer","src":"qlc","ch":[{"n":"Channel 1","r":"dim"},{"n":"Channel 2","r":"dim"},{"n":"Channel 3","r":"dim"},{"n":"Channel 4","r":"dim"},{"n":"Channel 5","r":"dim"},{"n":"Channel 6","r":"dim"}],"modes":[{"n":"Normal","c":[0,1,2,3,4,5]}]},
+{"brand":"Botex","model":"DSP-405","type":"Dimmer","src":"qlc","ch":[{"n":"Ch1","r":"dim"},{"n":"Ch2","r":"dim"},{"n":"Ch3","r":"dim"},{"n":"Ch4","r":"dim"}],"modes":[{"n":"4 Channels","c":[0,1,2,3]},{"n":"2 Channels","c":[0,1]},{"n":"1 Channel","c":[0]}]},
+{"brand":"Botex","model":"SP-1500","type":"Strobe","src":"qlc","ch":[{"n":"Brightness","r":"dim"},{"n":"Speed","r":"other"},{"n":"Control","r":"other"},{"n":"Single Flash","r":"other"},{"n":"Blind Speed","r":"other"}],"modes":[{"n":"Default","c":[1,0]},{"n":"Henne's Mod","c":[1,0,2]}]}
+]

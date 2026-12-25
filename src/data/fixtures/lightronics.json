@@ -1,0 +1,3 @@
+[
+{"brand":"Lightronics","model":"FXLD618C2I","type":"Color Changer","src":"qlc","ch":[{"n":"Master Dimmer","r":"dim"},{"n":"Warm White Level","r":"warm"},{"n":"Cool White Level","r":"cool"},{"n":"Strobe Control","r":"other"},{"n":"Color Temperature","r":"other"}],"modes":[{"n":"1 Channel (P)","c":[0]},{"n":"2 Channel (A)","c":[1,2]},{"n":"3 Channel (F)","c":[0,1,2]},{"n":"4 Channel (D)","c":[0,3,1,2]},{"n":"5 Channel (H)","c":[0,3,1,2,4]}]}
+]

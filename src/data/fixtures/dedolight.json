@@ -1,0 +1,4 @@
+[
+{"brand":"Dedolight","model":"DLED4-BI","type":"Dimmer","src":"ofl","ch":[{"n":"Dimmer","r":"dim"},{"n":"Color Temperature","r":"other"}],"modes":[{"n":"DT4-BI-DMX","c":[0,1]}]},
+{"brand":"Dedolight","model":"DLED7-BI","type":"Dimmer","src":"ofl","ch":[{"n":"Dimmer","r":"dim"},{"n":"Color Temperature","r":"other"}],"modes":[{"n":"DT7-BI-DMX","c":[0,1]}]}
+]

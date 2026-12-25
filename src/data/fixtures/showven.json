@@ -1,0 +1,4 @@
+[
+{"brand":"Showven","model":"Sparkular (BT01)","type":"Effect","src":"ofl","ch":[{"n":"Fountain","r":"other"},{"n":"Control","r":"other"}],"modes":[{"n":"Default","c":[0,1]}]},
+{"brand":"Showven","model":"Sparkular Fall (BT04)","type":"Effect","src":"ofl","ch":[{"n":"Fountain","r":"other"},{"n":"Control","r":"other"}],"modes":[{"n":"Default","c":[0,1]}]}
+]

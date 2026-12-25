@@ -1,0 +1,3 @@
+[
+{"brand":"Light4me","model":"LED PAR 18x3W UV","type":"Effect","src":"ofl","ch":[{"n":"Dimmer","r":"dim"},{"n":"UV 1","r":"uv"},{"n":"UV 2","r":"uv"},{"n":"UV 3","r":"uv"},{"n":"Macro Speed","r":"other"},{"n":"Strobe","r":"shutter","o":0},{"n":"Macros","r":"other"}],"modes":[{"n":"7-channel","c":[0,1,2,3,4,5,6]}]}
+]

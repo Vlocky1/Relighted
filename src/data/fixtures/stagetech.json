@@ -1,0 +1,3 @@
+[
+{"brand":"StageTech","model":"LeaderScan Roto","type":"Scanner","src":"qlc","ch":[{"n":"Shutter","r":"shutter","d":31,"o":31},{"n":"Gobo","r":"other"},{"n":"Color","r":"wheel","w":[[6,"ffffff"],[17,"ffffff"],[28,"c53cff"],[39,"00ffff"],[50,"1937ff"],[61,"00ffff"],[72,"10ac6b"],[83,"ffff00"],[94,"ffce0a"],[105,"ffa0ff"],[116,"0000a0"],[128,"ff00ff"],[139,"aa0000"],[150,"ffff00"],[161,"ffff00"],[172,"ffffff"],[183,"40acff"],[194,"ffffff"],[205,"e251c8"],[216,"ffffa0"],[227,"aaff00"],[238,"ffff00"],[247,"ffa500"]]},{"n":"Movement Speed","r":"other"},{"n":"Pan","r":"pan"},{"n":"Tilt","r":"tilt"},{"n":"Rotation speed","r":"other"}],"modes":[{"n":"Mode 1","c":[0,1,2,3,4,5,6]}]}
+]

@@ -1,0 +1,3 @@
+[
+{"brand":"Orion Effects Lighting","model":"ORCAN2","type":"Color Changer","src":"qlc","ch":[{"n":"Master Dimmer","r":"dim"},{"n":"Strobe","r":"other"},{"n":"Effects","r":"other"},{"n":"Effect Speed","r":"other"},{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"}],"modes":[{"n":"7-channel","c":[0,1,2,3,4,5,6]}]}
+]

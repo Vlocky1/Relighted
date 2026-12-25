@@ -1,0 +1,3 @@
+[
+{"brand":"LEP-LASER","model":"Diamond PRO 2.8","type":"Laser","src":"ofl","ch":[{"n":"Mode Select","r":"other"},{"n":"Pattern Selection","r":"other"},{"n":"Strobe Effect","r":"shutter","o":0},{"n":"Horizontal Movement","r":"other"},{"n":"Vertical Movement","r":"other"},{"n":"Zoom","r":"zoom"},{"n":"Rotation Y-axis","r":"other"},{"n":"Rotation X-axis","r":"other"},{"n":"Rotation Z-axis","r":"other"},{"n":"Blanking","r":"other"},{"n":"Wave Movement","r":"other"},{"n":"Color Selection","r":"wheel","w":[[2,"ffffff"],[7,"ff0000"],[12,"00ff00"],[17,"0000ff"],[22,"ffff00"],[27,"ff00ff"],[33,"00ffff"]]}],"modes":[{"n":"12-channel","c":[0,1,2,3,4,5,6,7,8,9,10,11]}]}
+]

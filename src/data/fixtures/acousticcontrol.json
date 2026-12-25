@@ -1,0 +1,3 @@
+[
+{"brand":"Acoustic Control","model":"PAR 180 COB 3in1","type":"Color Changer","src":"ofl","ch":[{"n":"Dimmer","r":"dim"},{"n":"Strobe","r":"shutter","o":0},{"n":"Mode","r":"other"},{"n":"FX Speed","r":"other"},{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"}],"modes":[{"n":"7-channel","c":[0,1,2,3,4,5,6]}]}
+]

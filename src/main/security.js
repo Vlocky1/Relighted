@@ -76,6 +76,8 @@ export function hardenSession(session) {
   session.setPermissionRequestHandler((contents, _permission, callback, details) => {
     callback(isTrustedUrl(details?.requestingUrl || contents?.getURL?.()));
   });
+  // USB boxes for DMX are serial ports; no other device is ever given
+  session.setDevicePermissionHandler((d) => d.deviceType === 'serial' && isTrustedUrl(`${String(d.origin).replace(/\/$/, '')}/`));
   session.setPermissionCheckHandler((contents, _permission, requestingOrigin, details) => {
     const origin = details?.requestingUrl || requestingOrigin || contents?.getURL?.() || '';
     return isTrustedUrl(/^[a-z]+:\/\/[^/]+$/i.test(origin) ? `${origin}/` : origin);

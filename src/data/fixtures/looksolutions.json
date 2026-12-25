@@ -1,0 +1,5 @@
+[
+{"brand":"Look Solutions","model":"Cryofog","type":"Smoke","src":"ofl","ch":[{"n":"Fog Intensity","r":"other"},{"n":"Fan","r":"other"},{"n":"Cooling","r":"other","d":1}],"modes":[{"n":"3-channel","c":[0,1,2]}]},
+{"brand":"Look Solutions","model":"Unique 2.1","type":"Hazer","src":"qlc","ch":[{"n":"Pump","r":"dim"},{"n":"Fan","r":"other"}],"modes":[{"n":"Standard","c":[0,1]}]},
+{"brand":"Look Solutions","model":"Viper NT","type":"Smoke","src":"qlc","ch":[{"n":"Smoke Pump","r":"dim"}],"modes":[{"n":"Standard","c":[0]}]}
+]

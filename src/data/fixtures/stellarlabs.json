@@ -1,0 +1,4 @@
+[
+{"brand":"Stellar Labs","model":"ECO LED PAR56","type":"Color Changer","src":"qlc","ch":[{"n":"Mode","r":"other"},{"n":"Red Colour","r":"red"},{"n":"Green Colour","r":"green"},{"n":"Blue Colour","r":"blue"},{"n":"Speed","r":"other"}],"modes":[{"n":"5 Channel","c":[0,1,2,3,4]},{"n":"3 Channel","c":[1,2,3]}]},
+{"brand":"Stellar Labs","model":"LED PAR38 RGB (555-11410)","type":"Color Changer","src":"qlc","ch":[{"n":"Modes","r":"other"},{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"Speed","r":"other"}],"modes":[{"n":"5 Channel - 4 way dip switch set to 011","c":[0,1,2,3,4]},{"n":"3 Channel - 4 way dip switch set to 101","c":[1,2,3]}]}
+]

@@ -1,0 +1,4 @@
+[
+{"brand":"Smoke Factory","model":"Data II","type":"Smoke","src":"ofl","ch":[{"n":"Pump","r":"other"},{"n":"Fan","r":"other"}],"modes":[{"n":"2ch","c":[0,1]}]},
+{"brand":"Smoke Factory","model":"Tour-Hazer II","type":"Smoke","src":"qlc","ch":[{"n":"Pump","r":"dim"},{"n":"Fan","r":"other"}],"modes":[{"n":"Standard","c":[0,1]}]}
+]

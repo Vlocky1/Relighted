@@ -1,0 +1,4 @@
+[
+{"brand":"Explo","model":"Gasprojector GX2","type":"Effect","src":"ofl","ch":[{"n":"Ignition","r":"other"},{"n":"Valve Opening Time","r":"other"}],"modes":[{"n":"Standard","c":[0,1]}]},
+{"brand":"Explo","model":"X2 Wave Flamer","type":"Effect","src":"ofl","ch":[{"n":"Angle","r":"tilt"},{"n":"Speed","r":"other"},{"n":"Ignition","r":"other"},{"n":"Opening Time","r":"other"},{"n":"Programs","r":"other"},{"n":"Mode","r":"other"}],"modes":[{"n":"6-Channel","c":[0,1,2,3,4,5]}]}
+]

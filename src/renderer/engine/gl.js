@@ -68,7 +68,7 @@ export class Engine {
   }
 
   /** The graphics card is back: textures and shaders are made again, the patch goes on. */
-  restored() { this.sources.lost(); this.setup(); }
+  restored() { this.eyeing = this.eyeBuf = null; this.sources.lost(); this.setup(); }
 
   resize(w, h) {
     this.w = Math.max(64, Math.min(3840, w | 0)); this.h = Math.max(64, Math.min(2160, h | 0));
@@ -335,6 +335,25 @@ export class Engine {
   }
 
   // ------------------------------------------------------------------ looking at a picture
+  /** A small copy of a node's picture for the lights: it comes one or two frames later, so nothing waits for it. */
+  eye(id, w, h) {
+    const { gl } = this; if (this.eyeing || gl.isContextLost()) return;
+    this.present(id, w, h);
+    this.eyeBuf ??= gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.eyeBuf); gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.eyeing = { sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), n: w * h * 4 };
+  }
+
+  /** That copy when it is there, else null. */
+  eyed() {
+    const { gl, eyeing: e } = this; if (!e || gl.getSyncParameter(e.sync, gl.SYNC_STATUS) !== gl.SIGNALED) return null;
+    gl.deleteSync(e.sync); this.eyeing = null;
+    if (this.eyePx?.length !== e.n) this.eyePx = new Uint8Array(e.n);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.eyeBuf); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.eyePx); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    return this.eyePx;
+  }
+
   /** Average colour of a node (the self-test). */
   read(id, w = 64, h = 36) {
     const { gl } = this;

@@ -22,6 +22,9 @@ import { RpcServer } from './rpc.js';
 import { AiClient } from './ai.js';
 import { LicenseManager } from './license.js';
 import { readJson, writeSafe } from './store.js';
+import { DmxOut } from './dmx.js';
+import { OwnFixtures, readFixture } from './fixtures.js';
+import { cleanRig } from '../shared/dmx/rig.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcRoot = normalize(join(here, '..'));
@@ -86,6 +89,7 @@ async function serveAsset(request) {
 let win = null;
 let output = null;
 let link = null;
+let dmx = null;                  // the lights on the network
 let rpc = null;
 let engine = null;               // the port straight to the engine's worker (Reboxed's frames)
 const pending = new Map();
@@ -284,6 +288,25 @@ function registerIpc() {
     if (extname(String(path)).toLowerCase() !== '.rltd') throw new Error('This is not a Relighted collection (.rltd)');
     return coll.importFrom(String(path), picks, { onProgress: progress });
   });
+  // lights: the rig, the network, the fixtures somebody added
+  const rigFile = join(appDir, 'lights.json'); const own = new OwnFixtures(join(appDir, 'fixtures.json'));
+  dmx = new DmxOut({ log, ...(smoke ? { nets: () => [{ address: '127.0.0.1', all: '127.0.0.1' }], ports: { artnet: 46454, sacn: 45568 } } : {}) });
+  ipcMain.handle('lights:rig', async (_e, rig) => {
+    if (rig === undefined) { const r = cleanRig(smoke ? null : await readJson(rigFile, (x) => Array.isArray(x?.lights))); dmx.setRig(r); return r; }
+    const r = cleanRig(rig); dmx.setRig(r); await writeSafe(rigFile, JSON.stringify(r), { backup: true }); return true;
+  });
+  ipcMain.handle('lights:status', () => dmx.status());
+  ipcMain.handle('lights:find', () => dmx.find());
+  ipcMain.handle('lights:own', () => own.list());
+  ipcMain.handle('lights:add', (_e, p) => own.add([p]));
+  ipcMain.handle('lights:remove', (_e, brand, model) => own.remove(String(brand), String(model)));
+  ipcMain.handle('lights:import', async () => {
+    const r = await dialog.showOpenDialog(win, { title: tx('Add lights from a file'), filters: [{ name: tx('Lights (GDTF, QLC+)'), extensions: ['gdtf', 'qxf'] }], properties: ['openFile', 'multiSelections'] });
+    const got = []; const bad = [];
+    for (const f of r.filePaths ?? []) { try { got.push(await readFixture(f)); } catch (err) { bad.push(`${basename(f)}: ${err.message}`); } }
+    if (got.length) await own.add(got);
+    return { got, bad };
+  });
   // images
   ipcMain.handle('asset:list', async () => (await readdir(dirs.assets).catch(() => [])).filter((f) => ASSET_EXT.has(extname(f).toLowerCase())));
   ipcMain.handle('asset:import', async () => {
@@ -321,7 +344,7 @@ function registerIpc() {
   ipcMain.handle('link:state', () => link?.state ?? { connected: false });
   ipcMain.on('link:port', (e) => {
     const { port1, port2 } = new MessageChannelMain();
-    engine?.close(); engine = port1; port1.start();
+    engine?.close(); engine = port1; port1.on('message', (m) => { if (Array.isArray(m.data?.dmx)) dmx?.frame(m.data.dmx); }); port1.start();
     e.sender.postMessage('link:port', null, [port2]);
   });
   if (smoke) {
@@ -462,4 +485,4 @@ app.whenReady().then(async () => {
   if (smoke) smokeTimer = setTimeout(() => { process.stdout.write(`${JSON.stringify({ ok: false, error: 'smoke timeout' })}\n`); app.exit(1); }, quiet ? 600000 : 240000);
 });
 
-app.on('window-all-closed', () => { link?.stop(); rpc?.stop(); app.quit(); });
+app.on('window-all-closed', async () => { link?.stop(); rpc?.stop(); await dmx?.stop().catch(() => {}); app.quit(); });

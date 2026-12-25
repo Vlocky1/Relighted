@@ -1,0 +1,5 @@
+[
+{"brand":"MDG","model":"ATMe","type":"Smoke","src":"qlc","ch":[{"n":"Unit control","r":"other"},{"n":"Haze","r":"dim"},{"n":"Haze control","r":"other"}],"modes":[{"n":"3 Channel","c":[0,1,2]}]},
+{"brand":"MDG","model":"Hazer ATMOSPHERE APS","type":"Hazer","src":"ofl","ch":[{"n":"Fog","r":"other"},{"n":"Fog Emission","r":"other"}],"modes":[{"n":"Standard","c":[0,1]}]},
+{"brand":"MDG","model":"theONE Atmospheric Generator","type":"Hazer","src":"ofl","ch":[{"n":"Power","r":"other"},{"n":"Haze / Fog","r":"other"},{"n":"Fog output","r":"other"},{"n":"Fog on/off","r":"other"},{"n":"External Fan","r":"other"}],"modes":[{"n":"5-channel","c":[0,1,2,3,4]}]}
+]

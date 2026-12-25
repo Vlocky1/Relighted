@@ -1,0 +1,4 @@
+[
+{"brand":"Desisti","model":"SoftLED 4 VW","type":"Dimmer","src":"ofl","ch":[{"n":"Dimmer","r":"dim"},{"n":"CCT Linear Mode","r":"other"},{"n":"Color Temperature Mode","r":"other"}],"modes":[{"n":"SLOT4","c":[0,1,2]}]},
+{"brand":"Desisti","model":"SoftLED 8 VW","type":"Dimmer","src":"ofl","ch":[{"n":"Dimmer","r":"dim"},{"n":"CCT Linear Mode","r":"other"},{"n":"Color Temperature Mode","r":"other"}],"modes":[{"n":"SLOT4","c":[0,1,2]}]}
+]

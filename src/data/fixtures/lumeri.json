@@ -1,0 +1,4 @@
+[
+{"brand":"Lumeri","model":"Eco COB 15","type":"Color Changer","src":"qlc","ch":[{"n":"Master dimmer","r":"dim"},{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"Strobe","r":"other"},{"n":"Color Macro","r":"wheel","w":[[54,"ff0000"],[61,"00ff00"],[68,"0000ff"],[75,"ffff00"],[82,"ff00ff"],[89,"00ffff"],[97,"ffffff"]]},{"n":"Macro Speed","r":"other"}],"modes":[{"n":"7 Channel (A)","c":[0,1,2,3,4,5,6]},{"n":"3 Channel (d)","c":[1,2,3]}]},
+{"brand":"Lumeri","model":"PRO-COB 200","type":"Color Changer","src":"qlc","ch":[{"n":"Master dimmer","r":"dim"},{"n":"Strobe","r":"shutter","d":5,"o":5},{"n":"Built-in pattern","r":"wheel","w":[[35,"ff0000"],[45,"00ff00"],[55,"0000ff"],[65,"ffff00"],[75,"8000ff"],[85,"00ffff"],[95,"ffffff"]]},{"n":"Speed","r":"other"},{"n":"Red","r":"red"},{"n":"Green","r":"green"},{"n":"Blue","r":"blue"},{"n":"White","r":"white"}],"modes":[{"n":"A","c":[0,1,2,3,4,5,6,7]},{"n":"d","c":[0,4,5,6,7,1,2,3]}]}
+]

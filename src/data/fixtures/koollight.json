@@ -1,0 +1,3 @@
+[
+{"brand":"KOOLlight","model":"3D RGB Laser","type":"Laser","src":"qlc","ch":[{"n":"Mode","r":"other"},{"n":"Graphic/Folder","r":"other"},{"n":"Strobe/Folder","r":"shutter","d":5,"o":5},{"n":"X Axis","r":"pan"},{"n":"Y Axis","r":"tilt"},{"n":"Zoom","r":"other"},{"n":"X Rotation","r":"other","d":11},{"n":"Y Rotation","r":"other","d":11},{"n":"Center Rotation","r":"other","d":1},{"n":"Drawing","r":"other"},{"n":"Waving","r":"other"},{"n":"RGB","r":"wheel","w":[[8,"ffffff"],[25,"ff2200"],[42,"13ff00"],[59,"0700ff"],[76,"ffe400"],[93,"8e0074"],[110,"00e4ff"],[127,"ffffff"],[144,"ffffff"],[161,"ffffff"],[178,"ffffff"],[195,"ffffff"],[212,"ffffff"]]},{"n":"Display Mode","r":"other"}],"modes":[{"n":"13 Channel","c":[0,1,2,3,4,5,6,7,8,9,10,11,12]}]}
+]

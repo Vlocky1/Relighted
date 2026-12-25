@@ -1,0 +1,3 @@
+[
+{"brand":"Fovitec","model":"600XB","type":"Dimmer","src":"ofl","ch":[{"n":"Intensity","r":"dim"},{"n":"Color Temperature","r":"other"}],"modes":[{"n":"2-channel","c":[0,1]}]}
+]

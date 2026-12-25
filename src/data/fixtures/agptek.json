@@ -1,0 +1,3 @@
+[
+{"brand":"AGPtek","model":"RGB 6ch crystal ball","type":"Flower","src":"qlc","ch":[{"n":"strobe","r":"other"},{"n":"red/white","r":"red"},{"n":"green/orange","r":"green"},{"n":"blue","r":"blue"},{"n":"movement","r":"pan"},{"n":"program","r":"other"}],"modes":[{"n":"6 channel","c":[0,1,2,3,4,5]}]}
+]

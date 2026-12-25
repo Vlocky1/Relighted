@@ -8,6 +8,7 @@ Visuals that move with your DJ set. A node-based VJ app for Windows, linked to R
 - **53 image operators**: generators (noise, plasma, shapes, tunnel, stars, waves, cells, sparks, text, image, video loop, webcam…), effects (feedback, blur, kaleido, warp, glitch, bloom, polar, ripple, halftone, retro, scroll, freeze, threshold, key…) and mixes (mix, mask, displace, composite, switcher).
 - **Editor**: Tab / double-click Add menu with search, multi-select, copy / paste, bypass (B), frame all (Home), viewer for the selected node (V), FPS meter.
 - **Your own signals** (`my.<name>`): sliders, beat-synced LFOs, random on the beat, step counters, followers, triggers, toggles, math of two signals. MIDI controllers plugged into the computer work directly (`midi.cc.*`, `midi.note.*`).
+- **Lights (DMX)**: the picture played on stage lights. Each light takes its colours from its zone of the picture (one colour per pixel for bars and panels; moving heads can follow the brightest spot). Art-Net, sACN (E1.31), Enttec DMX USB Pro and Open DMX cables. 2,288 lights of 212 brands, `.gdtf` and `.qxf` import, or a light described by hand.
 - **Collection**: patches saved with their picture (Ctrl+S); export all or some of them as one `.rltd` file, with their images and videos, and import it in another Relighted (button or drop).
 - **Updates**: the version button in the top bar checks, downloads and installs a new version.
 - **AI**: Gemini (your own key) writes shaders, whole patches and images. Claude Code can drive Relighted through the bundled MCP server.
@@ -43,6 +44,16 @@ Tools: `get_patch`, `list_operators`, `list_signals`, `add_node`, `set_params`, 
 - `src/renderer/` — editor UI and the WebGL2 engine
 - `src/main/` — windows, Reboxed link, local door for agents, Gemini, licence (Dodo)
 - `src/mcp/server.mjs` — MCP server (stdio, no dependencies)
+
+## Lights
+
+- `src/shared/dmx/` — fixture files read into one short form (`profile.js`, `convert.js`), the rig (`rig.js`), picture → DMX (`render.js`), packets (`wire.js`)
+- `src/main/dmx.js` sends to the network, `src/renderer/engine/serial.js` to USB boxes (own thread)
+- `src/data/fixtures/` is made by `node scripts/build-fixtures.mjs <qlcplus checkout> <open-fixture-library checkout>`; licences in `LICENSES.txt`
+
+## 0.7.0
+
+- Lights: the visuals played on DMX lights.
 
 ## 0.6.0
 
